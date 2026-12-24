@@ -200,7 +200,11 @@ function App() {
             />
           )}
         </Suspense>
-        <SettingsModal open={settingsOpen} onOpenChange={setSettingsOpen} />
+        <SettingsModal
+          open={settingsOpen}
+          onOpenChange={setSettingsOpen}
+          sourceListKey={settingsOpen ? JSON.stringify(sources.map(({ id, path }) => [id, path])) : undefined}
+        />
         <IdeaCapture
           open={ideaCaptureOpen}
           onOpenChange={(open) => {

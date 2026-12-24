@@ -413,12 +413,6 @@ async fn update_sources(
 
     state.update_sources(new_sources).await;
 
-    // Trigger file watcher restart and SSE update
-    let inner = state.inner.read().await;
-    let _ = inner.config_update_tx.send(());
-    drop(inner);
-    let _ = state.update_tx.send(());
-
     // Return updated config
     config_manager
         .get_config_response()
@@ -830,6 +824,7 @@ async fn run(args: Args) -> Result<(), String> {
     let (config_update_tx, _) = broadcast::channel::<()>(16);
     let state = AppState::new(sources.clone(), config_manager.clone(), update_tx.clone(), config_update_tx.clone());
     spawn_watcher(state.clone(), config_update_tx);
+    state.spawn_rescan(args.depth, Duration::from_secs(args.rescan_interval));
 
     let lan_url = lan_url_for(ip, port);
 

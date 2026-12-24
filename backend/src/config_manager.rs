@@ -1,4 +1,5 @@
 use crate::config::{resolve_path, resolve_sources, Config, Source, SourceConfig};
+use crate::discovery;
 use serde::Serialize;
 use std::{
     path::{Path, PathBuf},
@@ -6,19 +7,28 @@ use std::{
         atomic::{AtomicU16, Ordering},
         Arc, Mutex,
     },
+    time::Duration,
 };
 use tokio::sync::{broadcast, RwLock};
 
 #[derive(Clone)]
 pub struct AppState {
-    pub inner: Arc<RwLock<AppStateInner>>,
+    inner: Arc<RwLock<AppStateInner>>,
     pub config_manager: Arc<ConfigManager>,
     pub update_tx: broadcast::Sender<()>,
 }
 
-pub struct AppStateInner {
-    pub sources: Vec<Source>,
-    pub config_update_tx: broadcast::Sender<()>,
+struct AppStateInner {
+    sources: Vec<Source>,
+    config_update_tx: broadcast::Sender<()>,
+}
+
+impl AppStateInner {
+    fn replace_sources(&mut self, sources: Vec<Source>, update_tx: &broadcast::Sender<()>) {
+        self.sources = sources;
+        let _ = self.config_update_tx.send(());
+        let _ = update_tx.send(());
+    }
 }
 
 impl AppState {
@@ -44,7 +54,39 @@ impl AppState {
 
     pub async fn update_sources(&self, sources: Vec<Source>) {
         let mut inner = self.inner.write().await;
-        inner.sources = sources;
+        inner.replace_sources(sources, &self.update_tx);
+    }
+
+    pub fn spawn_rescan(&self, depth: usize, interval: Duration) {
+        if interval.is_zero() || !matches!(self.config_manager.mode, Mode::Discovered { .. }) {
+            return;
+        }
+        let state = self.clone();
+        tokio::spawn(async move {
+            loop {
+                // Startup already scanned. Wait after each pass so slow scans never overlap.
+                tokio::time::sleep(interval).await;
+                if state.config_manager.session.lock().unwrap().edited {
+                    break;
+                }
+                let manager = state.config_manager.clone();
+                match tokio::task::spawn_blocking(move || manager.rescan(depth)).await {
+                    Ok(Some((configs, sources))) => state.apply_discovery(configs, sources).await,
+                    Ok(None) => {}
+                    Err(err) => tracing::warn!("Project search failed: {err}"),
+                }
+            }
+        });
+    }
+
+    async fn apply_discovery(&self, configs: Vec<SourceConfig>, sources: Vec<Source>) {
+        let mut inner = self.inner.write().await;
+        let mut session = self.config_manager.session.lock().unwrap();
+        // A Settings save can race with the filesystem walk. It always wins.
+        if !session.edited {
+            session.sources = configs;
+            inner.replace_sources(sources, &self.update_tx);
+        }
     }
 
     pub async fn config_manager(&self) -> Arc<ConfigManager> {
@@ -62,10 +104,16 @@ pub enum Mode {
     Discovered { roots: Vec<PathBuf> },
 }
 
+#[derive(Default)]
+struct Session {
+    sources: Vec<SourceConfig>,
+    edited: bool,
+}
+
 pub struct ConfigManager {
     mode: Mode,
     /// The current list in `Discovered` mode (unused in `File` mode).
-    session_sources: Mutex<Vec<SourceConfig>>,
+    session: Mutex<Session>,
     /// The port actually bound, set once the server is listening.
     port: AtomicU16,
 }
@@ -93,7 +141,7 @@ impl ConfigManager {
     pub fn from_file(config_path: PathBuf) -> Self {
         Self {
             mode: Mode::File { path: config_path },
-            session_sources: Mutex::new(Vec::new()),
+            session: Mutex::default(),
             port: AtomicU16::new(0),
         }
     }
@@ -101,7 +149,7 @@ impl ConfigManager {
     pub fn discovered(roots: Vec<PathBuf>, sources: Vec<SourceConfig>) -> Self {
         Self {
             mode: Mode::Discovered { roots },
-            session_sources: Mutex::new(sources),
+            session: Mutex::new(Session { sources, edited: false }),
             port: AtomicU16::new(0),
         }
     }
@@ -125,8 +173,25 @@ impl ConfigManager {
     fn current_sources(&self) -> Result<Vec<SourceConfig>, anyhow::Error> {
         match &self.mode {
             Mode::File { path } => Ok(Config::load(path)?.sources),
-            Mode::Discovered { .. } => Ok(self.session_sources.lock().unwrap().clone()),
+            Mode::Discovered { .. } => Ok(self.session.lock().unwrap().sources.clone()),
         }
+    }
+
+    fn rescan(&self, depth: usize) -> Option<(Vec<SourceConfig>, Vec<Source>)> {
+        let Mode::Discovered { roots } = &self.mode else {
+            return None;
+        };
+        let previous = {
+            let session = self.session.lock().unwrap();
+            if session.edited {
+                return None;
+            }
+            session.sources.clone()
+        };
+        let configs = discovery::rediscover(roots, depth, &previous)?;
+        let sources = resolve_sources(&configs, &self.base_path());
+        // A newly discovered project may already have disappeared.
+        sources.iter().all(|s| s.valid).then_some((configs, sources))
     }
 
     pub fn load_sources(&self) -> Result<Vec<Source>, anyhow::Error> {
@@ -199,7 +264,7 @@ impl ConfigManager {
                 std::fs::write(path, content)?;
             }
             Mode::Discovered { .. } => {
-                *self.session_sources.lock().unwrap() = sources.to_vec();
+                *self.session.lock().unwrap() = Session { sources: sources.to_vec(), edited: true };
             }
         }
         Ok(())
@@ -216,6 +281,66 @@ mod tests {
             name: name.into(),
             path: path.display().to_string(),
         }
+    }
+
+    fn board(manager: ConfigManager) -> (AppState, broadcast::Receiver<()>, broadcast::Receiver<()>) {
+        let (updates, browser) = broadcast::channel(4);
+        let (restart, watcher) = broadcast::channel(4);
+        let state = AppState::new(manager.load_sources().unwrap(), Arc::new(manager), updates, restart);
+        (state, browser, watcher)
+    }
+
+    #[tokio::test]
+    async fn rescan_updates_the_board_and_watcher_only_on_changes() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().canonicalize().unwrap();
+        let (state, mut browser, mut watcher) = board(ConfigManager::discovered(vec![root.clone()], vec![]));
+        fs::create_dir_all(root.join("group/deep/openspec/specs")).unwrap();
+        fs::create_dir_all(root.join("api/openspec/changes")).unwrap();
+        state.spawn_rescan(1, Duration::from_millis(10));
+
+        for expected in [vec!["api"], vec![]] {
+            tokio::time::timeout(Duration::from_secs(5), browser.recv()).await.unwrap().unwrap();
+            watcher.try_recv().unwrap();
+            let sources = state.get_sources().await;
+            assert_eq!(sources.iter().map(|s| s.id.as_str()).collect::<Vec<_>>(), expected);
+            let config = state.config_manager.get_config_response().unwrap();
+            assert_eq!(config.sources.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(), expected);
+            assert!(state.config_manager.rescan(1).is_none());
+            assert!(browser.is_empty() && watcher.is_empty());
+            if !expected.is_empty() {
+                fs::remove_dir_all(root.join("api")).unwrap();
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn settings_save_wins_even_during_a_scan() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (state, browser, watcher) = board(ConfigManager::discovered(vec![tmp.path().canonicalize().unwrap()], vec![]));
+        fs::create_dir_all(tmp.path().join("api/openspec/specs")).unwrap();
+        let (configs, sources) = state.config_manager.rescan(3).unwrap();
+        state.config_manager.save_sources(&[]).unwrap();
+        state.apply_discovery(configs, sources).await;
+        assert!(state.get_sources().await.is_empty());
+        assert!(state.config_manager.load_sources().unwrap().is_empty());
+        assert!(state.config_manager.rescan(3).is_none());
+        assert!(browser.is_empty() && watcher.is_empty());
+    }
+
+    #[test]
+    fn unavailable_root_keeps_the_last_list_until_recovery() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().canonicalize().unwrap().join("workspace");
+        fs::create_dir_all(root.join("api/openspec/specs")).unwrap();
+        let roots = vec![root.clone()];
+        let initial = discovery::discover(&roots, 3).sources;
+        let manager = ConfigManager::discovered(roots, initial);
+        fs::remove_dir_all(&root).unwrap();
+        assert!(manager.rescan(3).is_none());
+        assert_eq!(manager.get_config_response().unwrap().sources.len(), 1);
+        fs::create_dir(&root).unwrap();
+        assert!(manager.rescan(3).unwrap().0.is_empty());
     }
 
     #[test]
@@ -243,6 +368,7 @@ mod tests {
         fs::create_dir_all(repo.join("openspec/specs")).unwrap();
 
         let cm = ConfigManager::from_file(file.clone());
+        assert!(cm.rescan(3).is_none());
         let (valid, warnings) = cm.validate_sources(&[src("api", &repo), src("gone", &tmp.path().join("nope"))]);
         assert_eq!(warnings.len(), 1);
         // a repo folder is pointed at its openspec/ dir
