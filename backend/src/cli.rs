@@ -82,6 +82,10 @@ pub struct Args {
     #[arg(long, default_value_t = DEFAULT_DEPTH, value_name = "N")]
     pub depth: usize,
 
+    /// Seconds between project searches (0 disables them). Ignored with a config file
+    #[arg(long, env = "OPENSPEC_UI_RESCAN_INTERVAL", default_value_t = 60, value_name = "SECONDS")]
+    pub rescan_interval: u64,
+
     /// Do not open the browser (it only opens in an interactive terminal anyway)
     #[arg(
         long,
@@ -221,6 +225,17 @@ mod tests {
         let args = Args::try_parse_from(["openspec-ui"]).unwrap();
         std::env::remove_var("OPENSPEC_UI_ALLOWED_HOSTS");
         assert_eq!(args.allowed_hosts, vec!["a.example", "b.lan"]);
+    }
+
+    #[test]
+    fn rescan_interval_accepts_seconds_and_zero_to_disable() {
+        let parse = |args: &[&str]| Args::try_parse_from(args).unwrap().rescan_interval;
+        assert_eq!(parse(&["openspec-ui"]), 60);
+        std::env::set_var("OPENSPEC_UI_RESCAN_INTERVAL", "15");
+        assert_eq!(parse(&["openspec-ui"]), 15);
+        assert_eq!(parse(&["openspec-ui", "--rescan-interval", "0"]), 0);
+        std::env::remove_var("OPENSPEC_UI_RESCAN_INTERVAL");
+        assert!(Args::try_parse_from(["openspec-ui", "--rescan-interval=-1"]).is_err());
     }
 
     #[test]

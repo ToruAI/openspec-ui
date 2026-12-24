@@ -6,6 +6,9 @@ The version number lives in `VERSION` and is stamped on `main` at merge — pull
 
 ## [Unreleased]
 
+### Added
+- Boards started on folders pick up new and removed projects every minute, including on read-only Docker mounts. Set `--rescan-interval` in seconds or use `0` to turn it off.
+
 ### Changed
 - **The npm package is named `openspec-web`** (`npx openspec-web`). npm refused `openspec-ui` as too similar to an existing package, so 0.3.0 never reached npm under that name; the command it installs, the binary and everything else are still `openspec-ui`.
 

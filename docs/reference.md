@@ -17,6 +17,8 @@ openspec-ui [OPTIONS] [PATH]...
                        Also answer to this host name (repeatable): this computer's name,
                        a reverse proxy's. localhost and IP addresses always work  [env: OPENSPEC_UI_ALLOWED_HOSTS]
       --depth <N>      Folder levels below each PATH to search for repos (default 3)
+      --rescan-interval <SECONDS>
+                       Repeat project discovery after this delay (default 60, 0 disables it)
       --no-open        Do not open the browser  [env: OPENSPEC_UI_NO_OPEN]
       --json           Print one JSON line instead of the banner; never opens the browser
   -v, --verbose        Logs on stderr (-vv for debug). RUST_LOG overrides this
@@ -32,6 +34,10 @@ openspec-ui [OPTIONS] [PATH]...
 5. the current folder, searched like a `PATH`
 
 The search skips hidden folders, heavy folders such as `node_modules` and `target`, and linked git worktrees, does not follow symlinks, stops inside a repo once it finds `openspec/`, and gives up after 20,000 folders. Repos are named after their folder; clashes get the parent's name in brackets.
+
+**Automatic discovery.** When the list comes from a folder search, the server repeats the same search with the original roots and depth. New projects appear and removed projects disappear in open tabs. The server waits for each search to finish before starting the next delay. If a root is unavailable or the search hits the folder limit, it keeps the previous list and retries later. Use narrower roots for large workspaces. A running board will not adopt a new symlink target during a search. Pass the target as a path at startup to include it.
+
+Set `--rescan-interval 0` to search only at startup. File watching within projects stays active. Saving the source list in Settings pauses discovery for the rest of the session. Config-file lists are never rescanned. Restart to pick up external config file edits or a new interval. The server runs no Git commands.
 
 **Port.** `--port` / `PORT`, then the config file's `port`, then 3000. Only the default moves to the next free port (up to 20 tries); an explicit port that is taken is an error.
 
@@ -79,6 +85,7 @@ The Settings dialog writes the source list back to this file. Without a config f
 | `PORT` | server | Same as `--port` |
 | `OPENSPEC_UI_HOST` | server | Same as `--host` |
 | `OPENSPEC_UI_ALLOWED_HOSTS` | server | Comma-separated host names, same as repeating `--allowed-host` (`board.example.com,nas.lan:8443`) |
+| `OPENSPEC_UI_RESCAN_INTERVAL` | server | Seconds between folder searches, same as `--rescan-interval` |
 | `OPENSPEC_UI_NO_OPEN` | server | `1` / `true` / `yes`: same as `--no-open` |
 | `OPENSPEC_UI_CONFIG` | server | Config file to use when no `--config` or `PATH` is given |
 | `CORS_ALLOWED_ORIGINS` | server | Comma-separated origins allowed to call the API from a browser. Default: the server's own origin only |
@@ -107,7 +114,7 @@ JSON over HTTP on the same port as the board. Ids are `repo/name`; encode the sl
 | `GET /api/ideas` | `{"ideas":[{id, sourceId, title, description, createdAt, updatedAt}]}` |
 | `POST /api/ideas`, `PUT` / `DELETE /api/ideas/{id}` | Create, edit, delete an idea note under `openspec/ideas/`. An idea's id is its file name (letters, digits, `-`, `_`, `.`, no leading dot); others get 400 |
 | `GET /api/config`, `PUT /api/config/sources` | The project list and how it was chosen (`sourcesEditable` says whether this client may change it); replace it. The `PUT` is accepted only from a client on the same machine, otherwise 403 |
-| `GET /api/events` | Server-Sent Events: a message whenever watched files change |
+| `GET /api/events` | Server-Sent Events: an update when watched files or the source list change |
 
 **Change `status`** follows the task checkboxes, as `openspec list` counts them: `draft` (no tasks yet), `todo` (none checked), `in_progress`, `done` (all checked, not archived), `archived`. The board shows these as Planning, Ready to apply, In progress, Complete and Archived; a `todo` change stays in Planning while an artifact listed in `applyRequires` is missing.
 
@@ -130,6 +137,7 @@ docker run -p 3000:3000 -e OPENSPEC_UI_ALLOWED_HOSTS=my-pc.local \
 ```
 
 - The image searches `/repos` for repos with `openspec/` (three levels deep). Mount one parent folder, or several repos under it: `-v ~/code/api:/repos/api -v ~/code/web:/repos/web`.
+- To pick up new repos without restarting, mount their parent folder. For example, `-v ~/code:/repos:ro -e OPENSPEC_UI_RESCAN_INTERVAL=15` checks the read-only mount every 15 seconds. Only folders visible inside the container can be discovered.
 - Tags: `latest`, `X.Y.Z`, `X.Y`. Images for linux/amd64 and linux/arm64, built from the same static binaries as the release.
 - Inside the container the server listens on `0.0.0.0:3000` and never opens a browser. Choose what the host exposes with `-p`; `-p 127.0.0.1:3000:3000` keeps it on your machine. From a phone, open `http://<your computer's IP>:3000`; and a name like `my-pc.local` needs `OPENSPEC_UI_ALLOWED_HOSTS`.
 - The project list is read-only in the browser: requests reach the container through Docker's network, never from the container's own machine. Change the mounts (or the mounted config) instead.

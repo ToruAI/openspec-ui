@@ -66,17 +66,39 @@ pub struct Discovery {
     /// True when the scan stopped at [`MAX_DIRS`].
     pub truncated: bool,
     pub elapsed: Duration,
+    /// An unreadable subtree is not evidence that its projects were removed.
+    unreadable: HashSet<PathBuf>,
 }
 
-/// `dir` has the shape of an OpenSpec directory.
-fn has_openspec_content(dir: &Path) -> bool {
-    dir.join("changes").is_dir() || dir.join("specs").is_dir()
-}
+impl Discovery {
+    /// Keep a last known good list if a scan missed a root or a known project.
+    /// Unrelated permission errors (common when searching ~) need not block updates.
+    fn can_replace(&self, roots: &[PathBuf], previous: &[SourceConfig]) -> bool {
+        !self.truncated
+            && !roots.iter().any(|root| self.unreadable.contains(root))
+            && !previous.iter().any(|s| {
+                Path::new(&s.path).ancestors().any(|p| self.unreadable.contains(p))
+            })
+    }
 
-/// `repo/openspec` if it exists and looks real.
-fn real_openspec_in(repo: &Path) -> Option<PathBuf> {
-    let candidate = repo.join("openspec");
-    (candidate.is_dir() && has_openspec_content(&candidate)).then_some(candidate)
+    fn is_dir(&mut self, path: &Path) -> bool {
+        match path.metadata() {
+            Ok(meta) => meta.is_dir(),
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => false,
+            Err(_) => {
+                self.unreadable.insert(path.parent().unwrap_or(path).to_owned());
+                false
+            }
+        }
+    }
+
+    /// `repo/openspec` if it exists and looks real.
+    fn real_openspec_in(&mut self, repo: &Path) -> Option<PathBuf> {
+        let candidate = repo.join("openspec");
+        (self.is_dir(&candidate)
+            && (self.is_dir(&candidate.join("changes")) || self.is_dir(&candidate.join("specs"))))
+            .then_some(candidate)
+    }
 }
 
 /// A linked worktree has a `.git` *file* pointing into `<main>/.git/worktrees/`.
@@ -102,15 +124,15 @@ fn file_name(p: &Path) -> String {
 }
 
 /// What a root folder directly is, before any scanning.
-fn direct_source(root: &Path) -> Option<PathBuf> {
+fn direct_source(root: &Path, out: &mut Discovery) -> Option<PathBuf> {
     if root.file_name().is_some_and(|n| n == "openspec") {
         return Some(root.to_path_buf());
     }
     let nested = root.join("openspec");
-    if nested.is_dir() {
+    if out.is_dir(&nested) {
         return Some(nested);
     }
-    if root.join("changes").is_dir() && root.join("specs").is_dir() {
+    if out.is_dir(&root.join("changes")) && out.is_dir(&root.join("specs")) {
         return Some(root.to_path_buf());
     }
     None
@@ -129,19 +151,26 @@ fn scan(root: &Path, max_depth: usize, out: &mut Discovery) -> Vec<PathBuf> {
         out.dirs_visited += 1;
 
         let Ok(entries) = std::fs::read_dir(&dir) else {
-            continue; // permission denied etc.
+            out.unreadable.insert(dir);
+            continue;
         };
-        let mut children: Vec<PathBuf> = entries
-            .filter_map(Result::ok)
-            // file_type() does not follow symlinks
-            .filter(|e| e.file_type().map(|t| t.is_dir()).unwrap_or(false))
-            .filter(|e| !skip_dir(&e.file_name().to_string_lossy()))
-            .map(|e| e.path())
-            .collect();
+        let mut children = Vec::new();
+        for entry in entries {
+            // file_type() does not follow symlinks.
+            match entry.and_then(|e| Ok((e.file_type()?, e))) {
+                Ok((kind, e)) if kind.is_dir() && !skip_dir(&e.file_name().to_string_lossy()) => {
+                    children.push(e.path());
+                }
+                Ok(_) => {}
+                Err(_) => {
+                    out.unreadable.insert(dir.clone());
+                }
+            }
+        }
         children.sort();
 
         for child in children {
-            if let Some(openspec) = real_openspec_in(&child) {
+            if let Some(openspec) = out.real_openspec_in(&child) {
                 if is_linked_worktree(&child) {
                     tracing::debug!("skipping git worktree {:?}", child);
                     out.worktrees_skipped += 1;
@@ -159,14 +188,14 @@ fn scan(root: &Path, max_depth: usize, out: &mut Discovery) -> Vec<PathBuf> {
 }
 
 /// Walk up from `root` to the enclosing git repo root looking for `openspec/`.
-fn enclosing_repo_source(root: &Path) -> Option<PathBuf> {
+fn enclosing_repo_source(root: &Path, out: &mut Discovery) -> Option<PathBuf> {
     // Only inside a git repo: never wander up into unrelated parent folders.
     // (When the root is itself a repo root, there is nothing above to check.)
     let repo_root = root.ancestors().find(|d| d.join(".git").exists())?;
     root.ancestors()
         .skip(1)
         .take_while(|d| d.starts_with(repo_root))
-        .find_map(real_openspec_in)
+        .find_map(|dir| out.real_openspec_in(dir))
 }
 
 /// Display name for a source dir: the repo folder, or the dir itself when it is
@@ -225,19 +254,37 @@ pub fn unique_names(dirs: &[PathBuf]) -> Vec<String> {
 /// Discover sources below `roots`. Roots must exist (the caller reports
 /// missing paths); they are canonicalized here.
 pub fn discover(roots: &[PathBuf], max_depth: usize) -> Discovery {
+    search(roots, max_depth, None)
+}
+
+/// Repeat startup discovery without adopting new symlink targets in the background.
+pub fn rediscover(roots: &[PathBuf], depth: usize, previous: &[SourceConfig]) -> Option<Vec<SourceConfig>> {
+    let found = search(roots, depth, Some(previous));
+    (found.sources != previous && found.can_replace(roots, previous)).then_some(found.sources)
+}
+
+fn search(roots: &[PathBuf], max_depth: usize, previous: Option<&[SourceConfig]>) -> Discovery {
     let started = Instant::now();
     let mut out = Discovery::default();
     let mut dirs: Vec<PathBuf> = Vec::new();
 
-    for root in roots {
-        let root = root.canonicalize().unwrap_or_else(|_| root.clone());
-        if let Some(dir) = direct_source(&root) {
+    for original in roots {
+        let Ok(root) = original.canonicalize() else {
+            out.unreadable.insert(original.clone());
+            continue;
+        };
+        // The server retains canonical roots. A changed target is a different workspace.
+        if previous.is_some() && root != *original {
+            out.unreadable.insert(original.clone());
+            continue;
+        }
+        if let Some(dir) = direct_source(&root, &mut out) {
             dirs.push(dir);
             continue;
         }
         let found = scan(&root, max_depth, &mut out);
         if found.is_empty() {
-            if let Some(dir) = enclosing_repo_source(&root) {
+            if let Some(dir) = enclosing_repo_source(&root, &mut out) {
                 dirs.push(dir);
             }
         } else {
@@ -249,7 +296,20 @@ pub fn discover(roots: &[PathBuf], max_depth: usize) -> Discovery {
     let mut seen = HashSet::new();
     let mut unique: Vec<PathBuf> = dirs
         .into_iter()
-        .map(|d| d.canonicalize().unwrap_or(d))
+        .filter_map(|dir| {
+            let Ok(path) = dir.canonicalize() else {
+                out.unreadable.insert(dir.clone());
+                return previous.is_none().then_some(dir);
+            };
+            // A repo's openspec/ may itself be a link. Preserve existing
+            // sources, but do not add a new target via a link on a rescan.
+            if let Some(known) = previous {
+                if path != dir && !known.iter().any(|s| Path::new(&s.path) == path) {
+                    return None;
+                }
+            }
+            Some(path)
+        })
         .filter(|d| seen.insert(d.clone()))
         .collect();
     unique.sort();
@@ -429,6 +489,42 @@ mod tests {
         assert_eq!(d.dirs_visited, 1);
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn rescan_does_not_adopt_new_symlink_targets() {
+        let tmp = tempfile::tempdir().unwrap();
+        let outside = repo(tmp.path(), "outside");
+        let root = tmp.path().join("workspace");
+        fs::create_dir_all(root.join("api")).unwrap();
+        let link = root.join("api/openspec");
+        std::os::unix::fs::symlink(outside.join("openspec"), &link).unwrap();
+        let roots = vec![root.canonicalize().unwrap()];
+        let initial = discover(&roots, DEFAULT_DEPTH);
+        assert_eq!(names(&initial), vec!["outside"]);
+        repo(&root, "web");
+        let added = rediscover(&roots, DEFAULT_DEPTH, &[]).unwrap();
+        assert_eq!(added.len(), 1);
+        assert_eq!(added[0].name, "web");
+        let kept = rediscover(&roots, DEFAULT_DEPTH, &initial.sources).unwrap();
+        assert_eq!(kept.len(), 2);
+    }
+
+    #[test]
+    fn read_errors_only_block_replacement_for_affected_projects() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().canonicalize().unwrap();
+        let api = repo(&root, "group/api");
+        let roots = vec![root.clone()];
+        let previous = discover(&roots, DEFAULT_DEPTH).sources;
+        let mut partial = Discovery::default();
+        partial.unreadable.insert(root.join("unrelated"));
+        assert!(partial.can_replace(&roots, &previous));
+        partial.unreadable.insert(api);
+        assert!(!partial.can_replace(&roots, &previous));
+        partial.unreadable.insert(root);
+        assert!(!partial.can_replace(&roots, &[]));
+    }
+
     #[test]
     fn scan_is_bounded() {
         let tmp = tempfile::tempdir().unwrap();
@@ -441,6 +537,7 @@ mod tests {
         };
         scan(tmp.path(), DEFAULT_DEPTH, &mut out);
         assert!(out.truncated);
+        assert!(!out.can_replace(&[], &[]));
         assert_eq!(out.dirs_visited, MAX_DIRS);
     }
 }
