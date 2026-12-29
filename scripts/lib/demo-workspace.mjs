@@ -28,7 +28,7 @@ const LAST_ACTIVITY = {
 
 /** Agents at work in worktrees: which change each one moved on, and how far. */
 export const WORKTREES = [
-  { repo: 'storefront', branch: 'agent/category-pages', change: 'speed-up-category-pages', check: Infinity, minutesAgo: 4 },
+  { repo: 'payments-api', branch: 'agent/webhook-backoff', change: 'webhook-retry-backoff', check: Infinity, minutesAgo: 4 },
   { repo: 'mobile-app', branch: 'agent/push-preferences', change: 'push-notification-preferences', check: 4, minutesAgo: 7 },
 ];
 

@@ -9,7 +9,7 @@
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/board-dark.png">
-  <img src="docs/images/board-light.png" alt="OpenSpec UI: a Needs you queue beside a kanban board with changes from four repos in Planning, Ready to apply, In progress and Complete, one of them in a git worktree">
+  <img src="docs/images/board-light.png" alt="OpenSpec UI: a Needs you queue beside a kanban board with changes from four repos in Planning, Ready to apply, In progress and Complete, two of them in git worktrees">
 </picture>
 
 ```sh
@@ -35,7 +35,7 @@ In a software factory you define the problem and set up the evaluation, and agen
 - **Ideas rail.** Jot down an idea from the board; it is saved as a Markdown note in `openspec/ideas/` for you or your agent to turn into a change later.
 
 <p>
-  <img src="docs/images/change-detail.png" alt="Review of a finished change in OpenSpec UI: 9/9 tasks checked, not verified, the archive command, and goal, spec changes and tasks side by side" width="66%">
+  <img src="docs/images/change-detail.png" alt="Review of a finished change in OpenSpec UI: 11/11 tasks checked, not verified, the archive command, and goal, spec changes and tasks side by side" width="66%">
   <img src="docs/images/phone.png" alt="OpenSpec UI on a phone: the Needs you tab with the changes that wait for a person" width="19%">
 </p>
 

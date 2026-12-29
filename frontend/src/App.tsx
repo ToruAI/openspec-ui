@@ -212,6 +212,8 @@ function App() {
         <Suspense fallback={null}>
           {selectedChange && (
             <DetailModal
+              // A new change is a new visit: it opens on its own first tab.
+              key={selectedChange.id}
               change={selectedChange}
               repo={repoLabel}
               branch={branchOf(sources, selectedChange.sourceId)}

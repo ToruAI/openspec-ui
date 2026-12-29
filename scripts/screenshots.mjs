@@ -47,7 +47,7 @@ if (!backend) {
 const DESKTOP = { width: 1440, height: 900 };
 const PHONE = { width: 390, height: 844 };
 // The change whose review is shown: an agent finished it in this worktree.
-const REVIEW_BRANCH = 'agent/category-pages';
+const REVIEW_BRANCH = 'agent/webhook-backoff';
 // What the animation checks off, in order: a "Ready to apply" change starts (moves to
 // In progress), then an almost finished one completes (moves to Complete).
 const LIVE_STEPS = [
