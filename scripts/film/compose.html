@@ -80,7 +80,7 @@
       [16.1, 0, qy - 40, 1.7], [19.25, 0, qy - 34, 1.76],
       [20.3, 720, 405, 1.12], [24.3, 720, 405, 1.16], [25, 720, 405, 1.03], [30, 720, 405, 1.03],
     ];
-    const note = film.notes.at(-1) ?? { title: '', body: '' };
+    const note = film.note ?? film.notes.at(-1) ?? { title: '', body: '' };
     document.querySelector('#note .title').textContent = note.title;
     document.querySelector('#note .body').textContent = note.body;
     document.querySelector('#phone img').src = `${dir}/phone.png`;

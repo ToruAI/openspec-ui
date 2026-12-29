@@ -10,7 +10,7 @@
 // first board scene to the end of the phone scene, without the title and end cards):
 //
 //   ffmpeg -framerate 60 -start_number 180 -i DIR/out/%05d.jpg -vf \
-//     "trim=end_frame=1452,setpts=PTS/1.25,fps=10,scale=720:-1:flags=lanczos,split[a][b];[a]palettegen=max_colors=96:stats_mode=diff[p];[b][p]paletteuse=dither=none:diff_mode=rectangle" \
+//     "trim=end_frame=1452,setpts=PTS/1.25,fps=10,scale=720:-1:flags=lanczos,split[a][b];[a]palettegen=max_colors=80:stats_mode=diff[p];[b][p]paletteuse=dither=none:diff_mode=rectangle" \
 //     docs/images/film.gif
 
 import { execFileSync, fork } from 'node:child_process';
