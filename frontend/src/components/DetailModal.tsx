@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
-import { X, FileText, Loader2, AlertTriangle } from 'lucide-react';
+import { X, FileText, Loader2, AlertTriangle, GitBranch, ListChecks } from 'lucide-react';
 import { useChange } from '../hooks/useApi';
 import { useIsMobile } from '../hooks/useMediaQuery';
 import type { Artifact, Change, ChangeDetail, SpecContent } from '../types';
@@ -10,6 +10,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { cn } from '@/lib/utils';
 import { ARTIFACT_STATUS, artifactMeta, changeArtifacts, joinWords, nextArtifactId } from '@/lib/artifacts';
 import { STAGES, splitArchivedName, stageOf } from '@/lib/board';
+import { ReviewTab } from './ReviewTab';
 import { TasksDocument } from './TasksDocument';
 
 interface DetailModalProps {
@@ -17,7 +18,12 @@ interface DetailModalProps {
   onClose: () => void;
   /** Repo label, when the board mixes repos */
   repo?: { name: string; color: string } | null;
+  /** Branch, when the change comes from a linked git worktree */
+  branch?: string | null;
 }
+
+/** The tab that puts goal, spec changes and tasks next to each other. Not a name a schema can give an artifact. */
+const REVIEW_TAB = '::review';
 
 const prose =
   'prose prose-sm dark:prose-invert max-w-none prose-headings:font-semibold prose-a:text-primary prose-code:text-sm break-words';
@@ -107,9 +113,13 @@ function NotWritten({ artifact, isNext }: { artifact: Artifact; isNext: boolean 
   );
 }
 
-export function DetailModal({ change, onClose, repo }: DetailModalProps) {
+export function DetailModal({ change, onClose, repo, branch }: DetailModalProps) {
   const { change: detail, loading, refetch } = useChange(change?.id || null);
-  const [activeTab, setActiveTab] = useState<string>('proposal');
+  // A change that waits for a decision opens on the review; the rest open on
+  // the first document, as before. Decided once, so a live update never moves the reader.
+  const [activeTab, setActiveTab] = useState<string>(() =>
+    change?.attention?.kind === 'review' || change?.attention?.kind === 'ready' ? REVIEW_TAB : 'proposal'
+  );
   const isMobile = useIsMobile();
 
   // The list refreshes on every file change; when it hands us a new copy of
@@ -136,7 +146,10 @@ export function DetailModal({ change, onClose, repo }: DetailModalProps) {
       .filter((id) => filesFor(detail, id).length > 0)
       .map((id) => ({ id, outputPath: id, status: 'done' as const, requires: [], missingDeps: [] }));
   }
-  const currentTab = artifacts.some((a) => a.id === activeTab) ? activeTab : (artifacts[0]?.id ?? '');
+  const hasReview = artifacts.length > 0 && stage !== 'archived';
+  const currentTab =
+    (activeTab === REVIEW_TAB && hasReview) || artifacts.some((a) => a.id === activeTab) ? activeTab : (artifacts[0]?.id ?? '');
+  const wide = currentTab === REVIEW_TAB;
   const stats = change.taskStats;
   const warnings = change.warnings ?? [];
 
@@ -147,7 +160,7 @@ export function DetailModal({ change, onClose, repo }: DetailModalProps) {
         className={
           isMobile
             ? 'fixed inset-0 top-0 left-0 translate-x-0 translate-y-0 w-screen h-dvh !max-w-none max-h-none rounded-none border-0 p-0 flex flex-col gap-0'
-            : '!w-[85vw] !max-w-[960px] !h-[85vh] !max-h-[85vh] flex flex-col gap-0 p-0'
+            : cn('!w-[85vw] !h-[85vh] !max-h-[85vh] flex flex-col gap-0 p-0', wide ? '!w-[92vw] !max-w-[1240px]' : '!max-w-[960px]')
         }
       >
         <DialogHeader className={cn('flex-shrink-0 text-left gap-0 border-b border-border/70', isMobile ? 'px-4 pt-3 pb-3' : 'px-6 pt-5 pb-4')}>
@@ -158,6 +171,13 @@ export function DetailModal({ change, onClose, repo }: DetailModalProps) {
                   <span className="flex items-center gap-1.5">
                     <span className={cn('h-1.5 w-1.5 rounded-full', repo.color)} aria-hidden />
                     {repo.name}
+                  </span>
+                )}
+                {branch && (
+                  <span className="flex items-center gap-1" title={`In a git worktree on branch ${branch}`}>
+                    <GitBranch className="h-3.5 w-3.5" aria-hidden />
+                    <span className="sr-only">worktree on branch </span>
+                    <span className="font-mono text-foreground/80">{branch}</span>
                   </span>
                 )}
                 <span className="flex items-center gap-1" title={stageMeta.hint}>
@@ -232,6 +252,19 @@ export function DetailModal({ change, onClose, repo }: DetailModalProps) {
                 isMobile ? 'px-2' : 'px-4'
               )}
             >
+              {hasReview && (
+                <TabsTrigger
+                  value={REVIEW_TAB}
+                  className={cn(
+                    'relative -mb-px h-10 flex-none rounded-none border-0 border-b-2 border-transparent bg-transparent px-3 text-sm shadow-none',
+                    'data-[state=active]:border-foreground data-[state=active]:bg-transparent data-[state=active]:shadow-none dark:data-[state=active]:bg-transparent',
+                    'text-foreground/80'
+                  )}
+                >
+                  <ListChecks className="h-3.5 w-3.5" aria-hidden />
+                  Review
+                </TabsTrigger>
+              )}
               {artifacts.map((artifact) => {
                 const { label } = artifactMeta(artifact.id);
                 const status = ARTIFACT_STATUS[artifact.status];
@@ -271,7 +304,21 @@ export function DetailModal({ change, onClose, repo }: DetailModalProps) {
                 <Centered>Nothing written for this change yet.</Centered>
               )
             ) : (
-              artifacts.map((artifact) => {
+              <>
+              {hasReview && (
+                <TabsContent value={REVIEW_TAB} className="mt-0">
+                  <ReviewTab
+                    change={change}
+                    detail={detail}
+                    loading={loading}
+                    branch={branch}
+                    files={(id) => (detail ? filesFor(detail, id) : [])}
+                    has={(id) => artifacts.some((a) => a.id === id)}
+                    onOpen={setActiveTab}
+                  />
+                </TabsContent>
+              )}
+              {artifacts.map((artifact) => {
                 const files = detail ? filesFor(detail, artifact.id) : [];
                 return (
                   <TabsContent key={artifact.id} value={artifact.id} className="mt-0">
@@ -289,7 +336,8 @@ export function DetailModal({ change, onClose, repo }: DetailModalProps) {
                     )}
                   </TabsContent>
                 );
-              })
+              })}
+              </>
             )}
           </div>
         </Tabs>

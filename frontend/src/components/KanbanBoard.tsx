@@ -1,9 +1,11 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { TouchEvent } from 'react';
-import { ChevronLeft, FolderOpen, Columns3, Rows3, Plus, SearchX, Sparkles, AlertTriangle } from 'lucide-react';
+import { ChevronLeft, FolderOpen, Columns3, Rows3, Hand, Plus, SearchX, Sparkles, AlertTriangle } from 'lucide-react';
 import { useIsMobile, useMediaQuery } from '../hooks/useMediaQuery';
 import type { Source, Change, Idea } from '../types';
+import { CardMotion } from './CardMotion';
 import { ChangeCard } from './ChangeCard';
+import { NeedsYouList, NeedsYouPanel } from './NeedsYou';
 import { IdeaCard } from './IdeaCard';
 import { ColumnSkeleton } from './LoadingSkeleton';
 import { SearchBar } from './SearchBar';
@@ -14,10 +16,15 @@ import { cn } from '@/lib/utils';
 import {
   ACTIVE_STAGES,
   IDEAS_META,
+  NEEDS_YOU_META,
   STAGES,
+  attentionQueue,
+  branchOf,
   defaultMobileStage,
   matchesQuery,
   repoColor,
+  repoIdOf,
+  repoSources,
   repoSummaries,
   sortChanges,
   stageOf,
@@ -26,11 +33,14 @@ import {
 } from '@/lib/board';
 
 type ColumnKey = Stage | 'ideas';
+/** On a phone the queue of what waits is one more tab. */
+type MobileKey = ColumnKey | 'needs';
 type Layout = 'columns' | 'lanes';
 
 const LAYOUT_KEY = 'openspec-board-layout';
 const IDEAS_OPEN_KEY = 'openspec-ideas-open';
 const SORT_KEY = 'openspec-sort';
+const NEEDS_OPEN_KEY = 'openspec-needs-open';
 export const SEARCH_INPUT_ID = 'board-search';
 
 function readStored<T extends string>(key: string, allowed: readonly T[], fallback: T): T {
@@ -98,7 +108,8 @@ function CenteredMessage({ icon, title, children }: { icon: React.ReactNode; tit
   );
 }
 
-function columnMeta(key: ColumnKey) {
+function columnMeta(key: MobileKey) {
+  if (key === 'needs') return { ...NEEDS_YOU_META, Icon: Hand, color: 'text-foreground' };
   return key === 'ideas' ? IDEAS_META : STAGES[key];
 }
 
@@ -192,7 +203,17 @@ export function KanbanBoard({
   );
   const [layout, setLayoutState] = useState<Layout>(() => readStored(LAYOUT_KEY, ['columns', 'lanes'] as const, 'columns'));
   const [ideasOpen, setIdeasOpenState] = useState(() => readStored(IDEAS_OPEN_KEY, ['true', 'false'] as const, 'false') === 'true');
-  const [mobileColumn, setMobileColumn] = useState<ColumnKey | null>(null);
+  const [mobileColumn, setMobileColumn] = useState<MobileKey | null>(null);
+  // Open by default where four columns still have room beside it.
+  const [needsOpen, setNeedsOpenState] = useState(
+    () => readStored(NEEDS_OPEN_KEY, ['true', 'false'] as const, typeof window !== 'undefined' && window.innerWidth < 1200 ? 'false' : 'true') === 'true'
+  );
+  // "12 min" in the queue keeps counting while nothing else changes.
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 30_000);
+    return () => clearInterval(timer);
+  }, []);
 
   const setSortBy = (value: SortOption) => {
     setSortByState(value);
@@ -202,14 +223,21 @@ export function KanbanBoard({
     setLayoutState(value);
     store(LAYOUT_KEY, value);
   };
+  const setNeedsOpen = (open: boolean) => {
+    setNeedsOpenState(open);
+    store(NEEDS_OPEN_KEY, String(open));
+  };
   const setIdeasOpen = (open: boolean) => {
     setIdeasOpenState(open);
     store(IDEAS_OPEN_KEY, String(open));
   };
 
-  const multiRepo = sources.length > 1;
+  // A linked git worktree is a checkout of a repo, not a repo of its own.
+  const repos = useMemo(() => repoSources(sources), [sources]);
+  const multiRepo = repos.length > 1;
   const colorOf = (id: string) => repoColor(sources, id);
-  const nameOf = (id: string) => sources.find((s) => s.id === id)?.name ?? id;
+  const repoOf = (id: string) => repoIdOf(sources, id);
+  const nameOf = (id: string) => sources.find((s) => s.id === repoOf(id))?.name ?? id;
 
   // The overview counts the whole workspace, regardless of filter and search.
   const summaries = useMemo(() => repoSummaries(sources, changes), [sources, changes]);
@@ -217,12 +245,15 @@ export function KanbanBoard({
   const visibleChanges = useMemo(() => {
     const filtered = changes.filter(
       (c) =>
-        (!selectedSourceId || c.sourceId === selectedSourceId) &&
+        (!selectedSourceId || repoIdOf(sources, c.sourceId) === selectedSourceId) &&
         (showArchived || c.status !== 'archived') &&
         matchesQuery(c, searchQuery)
     );
     return sortChanges(filtered, sortBy);
-  }, [changes, selectedSourceId, showArchived, searchQuery, sortBy]);
+  }, [changes, sources, selectedSourceId, showArchived, searchQuery, sortBy]);
+
+  // Its own order (most urgent, then longest waiting), whatever the columns are sorted by.
+  const needs = useMemo(() => attentionQueue(visibleChanges), [visibleChanges]);
 
   const visibleIdeas = useMemo(() => {
     const q = searchQuery.toLowerCase();
@@ -251,8 +282,8 @@ export function KanbanBoard({
 
   // Keep the active stage tab visible in its strip. Horizontal only, and only
   // when the active tab changes, so live updates never move the page.
-  const scrolledTo = useRef<ColumnKey | null>(null);
-  const keepInView = (key: ColumnKey) => (el: HTMLButtonElement | null) => {
+  const scrolledTo = useRef<MobileKey | null>(null);
+  const keepInView = (key: MobileKey) => (el: HTMLButtonElement | null) => {
     const strip = el?.parentElement;
     if (!el || !strip || scrolledTo.current === key) return;
     scrolledTo.current = key;
@@ -295,9 +326,9 @@ export function KanbanBoard({
     );
   }
 
-  const scopedChanges = changes.filter((c) => !selectedSourceId || c.sourceId === selectedSourceId);
+  const scopedChanges = changes.filter((c) => !selectedSourceId || repoOf(c.sourceId) === selectedSourceId);
   if (scopedChanges.length === 0 && !hasIdeas) {
-    const where = selectedSourceId ? nameOf(selectedSourceId) : multiRepo ? 'these repos' : sources[0].name;
+    const where = selectedSourceId ? nameOf(selectedSourceId) : multiRepo ? 'these repos' : repos[0]?.name ?? sources[0].name;
     return (
       <div className="flex flex-col gap-4">
         {multiRepo && onSourceChange && (
@@ -327,6 +358,11 @@ export function KanbanBoard({
   const noMatches = searchQuery !== '' && visibleChanges.length === 0 && visibleIdeas.length === 0;
   const repoFor = (change: Change) =>
     multiRepo && !selectedSourceId ? { name: nameOf(change.sourceId), color: colorOf(change.sourceId) } : null;
+  const needsRepoOf = (change: Change) => {
+    const repo = repoFor(change);
+    const branch = branchOf(sources, change.sourceId);
+    return repo || branch ? { name: repo?.name ?? nameOf(change.sourceId), color: repo?.color ?? colorOf(change.sourceId), branch } : null;
+  };
 
   const renderItems = (key: ColumnKey, items: (Change | Idea)[], withRepo: boolean) => (
     <>
@@ -337,6 +373,7 @@ export function KanbanBoard({
             change={item}
             onClick={() => onCardClick(item)}
             repo={withRepo ? repoFor(item) : null}
+            branch={branchOf(sources, item.sourceId)}
           />
         ) : (
           <IdeaCard key={item.id} idea={item} onClick={() => onIdeaClick?.(item)} />
@@ -348,7 +385,7 @@ export function KanbanBoard({
 
   const itemsOf = (key: ColumnKey, sourceId?: string): (Change | Idea)[] => {
     const all = key === 'ideas' ? visibleIdeas : byColumn[key];
-    return sourceId ? all.filter((i) => i.sourceId === sourceId) : all;
+    return sourceId ? all.filter((i) => repoOf(i.sourceId) === sourceId) : all;
   };
 
   const overview = multiRepo && onSourceChange && (
@@ -364,13 +401,15 @@ export function KanbanBoard({
 
   // ------------------------------------------------------------------ phone
   if (isMobile) {
-    const mobileColumns = [...columns.filter((k) => k !== 'ideas'), ...columns.filter((k) => k === 'ideas')];
-    const active: ColumnKey =
+    const mobileColumns: MobileKey[] = ['needs', ...columns.filter((k) => k !== 'ideas'), ...columns.filter((k) => k === 'ideas')];
+    const mobileCount = (key: MobileKey) => (key === 'needs' ? needs.length : countOf(key));
+    const active: MobileKey =
       mobileColumn && mobileColumns.includes(mobileColumn)
         ? mobileColumn
-        : (defaultMobileStage(Object.fromEntries(mobileColumns.map((k) => [k, countOf(k)]))) as ColumnKey);
+        : defaultMobileStage(Object.fromEntries(mobileColumns.map((k) => [k, mobileCount(k)])));
+    // Chosen once: a tab that opened on In progress stays there when the counts change under the reader.
+    if (mobileColumn !== active) setMobileColumn(active);
     const activeIndex = Math.max(0, mobileColumns.indexOf(active));
-    const items = itemsOf(active);
 
     const go = (index: number) => {
       setMobileColumn(mobileColumns[Math.min(mobileColumns.length - 1, Math.max(0, index))]);
@@ -419,7 +458,7 @@ export function KanbanBoard({
               >
                 <Icon className={cn('h-3.5 w-3.5', color)} aria-hidden />
                 {label}
-                <span className="tabular-nums text-xs text-muted-foreground font-normal">{countOf(key)}</span>
+                <span className="tabular-nums text-xs text-muted-foreground font-normal">{mobileCount(key)}</span>
               </button>
             );
           })}
@@ -441,7 +480,13 @@ export function KanbanBoard({
               <Plus className="h-4 w-4 mr-1" /> New idea
             </Button>
           )}
-          {noMatches ? <NoMatches query={searchQuery} onClear={() => setSearchQuery('')} /> : renderItems(active, items, true)}
+          {noMatches ? (
+            <NoMatches query={searchQuery} onClear={() => setSearchQuery('')} />
+          ) : active === 'needs' ? (
+            <NeedsYouList changes={needs} repoOf={needsRepoOf} now={now} onOpen={onCardClick} />
+          ) : (
+            renderItems(active, itemsOf(active), true)
+          )}
         </div>
       </div>
     );
@@ -451,7 +496,17 @@ export function KanbanBoard({
   const lanes = multiRepo && !selectedSourceId && layout === 'lanes';
   const stageColumns = columns.filter((k) => k !== 'ideas');
   const ideasColumn = hasIdeas;
-  const singleRepo = !multiRepo ? sources[0] : null;
+  const singleRepo = !multiRepo ? (repos[0] ?? sources[0]) : null;
+  const needsPanel = (
+    <NeedsYouPanel
+      open={needsOpen}
+      onOpenChange={setNeedsOpen}
+      changes={needs}
+      repoOf={needsRepoOf}
+      now={now}
+      onOpen={onCardClick}
+    />
+  );
 
   const ideasRail = (
     <button
@@ -536,17 +591,21 @@ export function KanbanBoard({
       {noMatches ? (
         <NoMatches query={searchQuery} onClear={() => setSearchQuery('')} />
       ) : lanes ? (
-        <Lanes
-          columns={stageColumns}
-          ideas={ideasColumn ? { open: ideasOpen, compact: ideasToggle, actions: ideasHeaderActions } : null}
-          repos={summaries.repos}
-          colorOf={colorOf}
-          countOf={countOf}
-          itemsOf={itemsOf}
-          renderItems={renderItems}
-        />
+        <CardMotion data={changes} className="flex min-h-0 flex-1 gap-3">
+          {needsPanel}
+          <Lanes
+            columns={stageColumns}
+            ideas={ideasColumn ? { open: ideasOpen, compact: ideasToggle, actions: ideasHeaderActions } : null}
+            repos={summaries.repos}
+            colorOf={colorOf}
+            countOf={countOf}
+            itemsOf={itemsOf}
+            renderItems={renderItems}
+          />
+        </CardMotion>
       ) : (
-        <div className="flex min-h-0 flex-1 gap-3">
+        <CardMotion data={changes} className="flex min-h-0 flex-1 gap-3">
+          {needsPanel}
           {ideasColumn && !ideasOpen && ideasRail}
           {(ideasColumn && ideasOpen ? columns : stageColumns).map((key) => (
             <section key={key} className="flex min-h-0 min-w-0 flex-1 flex-col" aria-label={columnMeta(key).label}>
@@ -556,7 +615,7 @@ export function KanbanBoard({
               </div>
             </section>
           ))}
-        </div>
+        </CardMotion>
       )}
     </div>
   );

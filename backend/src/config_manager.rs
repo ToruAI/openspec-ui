@@ -17,7 +17,11 @@ pub struct AppState {
 }
 
 pub struct AppStateInner {
+    /// Sources from the config file or the folder scan.
+    base: Vec<Source>,
+    /// `base` plus the linked git worktrees of each, when they are shown.
     pub sources: Vec<Source>,
+    worktrees: bool,
     pub config_update_tx: broadcast::Sender<()>,
 }
 
@@ -30,7 +34,9 @@ impl AppState {
     ) -> Self {
         Self {
             inner: Arc::new(RwLock::new(AppStateInner {
+                base: sources.clone(),
                 sources,
+                worktrees: false,
                 config_update_tx,
             })),
             config_manager,
@@ -44,7 +50,35 @@ impl AppState {
 
     pub async fn update_sources(&self, sources: Vec<Source>) {
         let mut inner = self.inner.write().await;
-        inner.sources = sources;
+        inner.sources = if inner.worktrees { crate::worktrees::expand(sources.clone()) } else { sources.clone() };
+        inner.base = sources;
+    }
+
+    /// Show linked git worktrees of every source from now on.
+    pub async fn show_worktrees(&self) {
+        self.inner.write().await.worktrees = true;
+        self.refresh_worktrees().await;
+    }
+
+    /// Look for worktrees again. True when the list of sources changed, so
+    /// the caller can restart the file watcher and tell the clients.
+    pub async fn refresh_worktrees(&self) -> bool {
+        let (enabled, base) = {
+            let inner = self.inner.read().await;
+            (inner.worktrees, inner.base.clone())
+        };
+        if !enabled {
+            return false;
+        }
+        let expanded = crate::worktrees::expand(base.clone());
+        let mut inner = self.inner.write().await;
+        // The project list was replaced while we looked: that update already
+        // looked for worktrees itself, and ours is about the old list.
+        if inner.base != base || !inner.worktrees || inner.sources == expanded {
+            return false;
+        }
+        inner.sources = expanded;
+        true
     }
 
     pub async fn config_manager(&self) -> Arc<ConfigManager> {

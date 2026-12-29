@@ -1,4 +1,4 @@
-import { useState, useCallback, useEffect, lazy, Suspense } from 'react';
+import { useState, useCallback, useEffect, useMemo, lazy, Suspense } from 'react';
 import { Header } from './components/Header';
 import { KanbanBoard, SEARCH_INPUT_ID } from './components/KanbanBoard';
 import { PlanningNotices } from './components/PlanningNotices';
@@ -9,9 +9,10 @@ import { GitHubIcon } from './components/Brand';
 import { useSSE, useChanges, useSpecs, useSources, useIdeas, useServerInfo } from './hooks/useApi';
 import { useKeyboardShortcuts } from './hooks/useKeyboardShortcuts';
 import { useIsMobile } from './hooks/useMediaQuery';
-import { repoColor } from './lib/board';
+import { useNotifications } from './hooks/useNotifications';
+import { attentionQueue, branchOf, repoColor, repoIdOf, repoSources } from './lib/board';
 import { OPENSPEC_URL, REPO_URL } from './lib/links';
-import type { Idea } from './types';
+import type { Change, Idea } from './types';
 import './App.css';
 
 // Only the static live demo has a banner; the normal build never loads this module.
@@ -50,11 +51,11 @@ function Footer({ version }: { version?: string }) {
   return (
     <footer className="hidden md:flex shrink-0 items-center gap-2 border-t border-border/60 px-6 py-2 text-[11px] text-muted-foreground">
       <span>
-        OpenSpec UI{version ? ` v${version}` : ''} is an independent, read-only community board for{' '}
+        OpenSpec UI{version ? ` v${version}` : ''}: an independent, read-only board for software factories built on{' '}
         <a href={OPENSPEC_URL} target="_blank" rel="noreferrer" className="underline underline-offset-2 hover:text-foreground">
           OpenSpec
         </a>
-        . Not affiliated with the OpenSpec project.
+        . It runs no agents. Not affiliated with the OpenSpec project.
       </span>
       <a
         href={REPO_URL}
@@ -91,7 +92,7 @@ function App() {
   // (e.g. another folder on the same port). Ignore it when it does not match
   // a current source instead of showing an empty board.
   const effectiveSourceId =
-    selectedSourceId && sources.some((s) => s.id === selectedSourceId) ? selectedSourceId : null;
+    selectedSourceId && sources.some((s) => s.id === selectedSourceId && !s.worktree) ? selectedSourceId : null;
   const { changes, loading: changesLoading, error: changesError, refetch: refetchChanges } = useChanges();
   const { specs, loading: specsLoading, error: specsError, refetch: refetchSpecs } = useSpecs();
   const { ideas, loading: ideasLoading, error: ideasError, refetch: refetchIdeas } = useIdeas();
@@ -120,14 +121,37 @@ function App() {
 
   // Look the open change up by id, so live updates reach the open modal.
   const selectedChange = selectedChangeId ? (changes.find((c) => c.id === selectedChangeId) ?? null) : null;
-  const multiRepo = sources.length > 1;
+  // A linked git worktree is a checkout of a repo, not one more repo.
+  const repos = useMemo(() => repoSources(sources), [sources]);
+  const multiRepo = repos.length > 1;
+  const repoNameOf = useCallback(
+    (sourceId: string) => sources.find((s) => s.id === repoIdOf(sources, sourceId))?.name ?? sourceId,
+    [sources]
+  );
   const repoLabel =
     selectedChange && multiRepo
-      ? {
-          name: sources.find((s) => s.id === selectedChange.sourceId)?.name ?? selectedChange.sourceId,
-          color: repoColor(sources, selectedChange.sourceId),
-        }
+      ? { name: repoNameOf(selectedChange.sourceId), color: repoColor(sources, selectedChange.sourceId) }
       : null;
+
+  // How many changes wait for a person, in every repo: shown in the tab title
+  // so it is visible while the board sits behind other windows.
+  const waiting = useMemo(() => attentionQueue(changes).length, [changes]);
+  useEffect(() => {
+    document.title = waiting > 0 ? `(${waiting}) OpenSpec UI` : 'OpenSpec UI';
+  }, [waiting]);
+
+  const notifications = useNotifications({
+    changes,
+    ready: loadedOnce && !changesLoading && !changesError,
+    whereOf: (change: Change) => {
+      const branch = branchOf(sources, change.sourceId);
+      return branch ? `${repoNameOf(change.sourceId)} (${branch})` : repoNameOf(change.sourceId);
+    },
+    onOpen: (change: Change) => {
+      setCurrentView('kanban');
+      setSelectedChangeId(change.id);
+    },
+  });
 
   const fullHeight = !isMobile;
 
@@ -142,9 +166,10 @@ function App() {
         <Header
           currentView={currentView}
           onViewChange={setCurrentView}
-          sources={sources}
+          sources={repos}
           selectedSourceId={effectiveSourceId}
           onSourceChange={setSelectedSourceId}
+          notifications={notifications.available ? { state: notifications.state, onToggle: notifications.toggle } : undefined}
           showArchived={showArchived}
           onShowArchivedChange={setShowArchived}
           onOpenSettings={() => setSettingsOpen(true)}
@@ -156,7 +181,7 @@ function App() {
         <main className={fullHeight ? 'flex min-h-0 flex-1 flex-col px-6 pt-4' : 'px-4 pt-3'}>
           {currentView === 'kanban' ? (
             <>
-              <PlanningNotices sources={sources} selectedSourceId={effectiveSourceId} />
+              <PlanningNotices sources={repos} selectedSourceId={effectiveSourceId} />
               <div className={fullHeight ? 'min-h-0 flex-1' : undefined}>
                 <KanbanBoard
                   changes={changes}
@@ -186,7 +211,14 @@ function App() {
         <Footer version={serverInfo?.version} />
         <Suspense fallback={null}>
           {selectedChange && (
-            <DetailModal change={selectedChange} repo={repoLabel} onClose={() => setSelectedChangeId(null)} />
+            <DetailModal
+              // A new change is a new visit: it opens on its own first tab.
+              key={selectedChange.id}
+              change={selectedChange}
+              repo={repoLabel}
+              branch={branchOf(sources, selectedChange.sourceId)}
+              onClose={() => setSelectedChangeId(null)}
+            />
           )}
           {selectedIdea && (
             <IdeaDetailModal

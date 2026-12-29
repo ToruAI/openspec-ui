@@ -82,6 +82,15 @@ pub struct Args {
     #[arg(long, default_value_t = DEFAULT_DEPTH, value_name = "N")]
     pub depth: usize,
 
+    /// Do not show linked git worktrees of the repos on the board
+    #[arg(
+        long,
+        env = "OPENSPEC_UI_NO_WORKTREES",
+        action = ArgAction::SetTrue,
+        value_parser = BoolishValueParser::new()
+    )]
+    pub no_worktrees: bool,
+
     /// Do not open the browser (it only opens in an interactive terminal anyway)
     #[arg(
         long,

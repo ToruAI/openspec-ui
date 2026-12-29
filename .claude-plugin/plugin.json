@@ -1,6 +1,6 @@
 {
   "name": "openspec-ui",
-  "description": "Start the OpenSpec board (openspec-ui) from your agent and answer status questions across your repos.",
+  "description": "Start OpenSpec UI from your agent and ask which changes need a person across your repos and git worktrees.",
   "author": { "name": "ToruAI" },
   "homepage": "https://github.com/ToruAI/openspec-ui",
   "repository": "https://github.com/ToruAI/openspec-ui",

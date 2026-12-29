@@ -6,7 +6,7 @@
     {
       "name": "openspec-ui",
       "source": "./",
-      "description": "Start the OpenSpec board from your agent and answer status questions across your repos.",
+      "description": "Start OpenSpec UI from your agent and ask which changes need a person across your repos and git worktrees.",
       "category": "development",
       "keywords": ["openspec", "kanban", "dashboard", "spec-driven"]
     }

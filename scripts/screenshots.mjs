@@ -6,21 +6,23 @@
 //   node scripts/screenshots.mjs [--backend PATH] [--out DIR] [--only NAME,...]
 //
 // Uses the installed Google Chrome (Playwright channel "chrome"); no browser download.
-// Output (docs/images/): board-light.png, board-dark.png, phone.png, change-detail.png,
-// live-update.gif. Re-run after UI changes and after the version is stamped (the header
-// shows the binary's version).
+// Output (docs/images/): board-light.png, board-dark.png, phone.png, change-detail.png.
+// Re-run after UI changes and after the version is stamped (the header shows the binary's
+// version). The animation at the top of the README comes from scripts/film/.
 //
-// Stable output: the browser clock is pinned to one day after the newest idea in demo/,
-// the same rule the static live demo uses, so "1d ago" never drifts. The server runs on a
-// temporary copy of demo/ because the animation edits a tasks.md file.
+// Stable output: the server runs on a temporary copy of demo/ made by
+// scripts/lib/demo-workspace.mjs (two git worktrees, fixed file times), and the browser
+// clock is pinned to the time that copy is written for, so "12 min" and "1d ago" never
+// drift. Needs git.
 
-import { spawn, execFileSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright-core';
+import { prepareDemoWorkspace } from './lib/demo-workspace.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -44,15 +46,8 @@ if (!backend) {
 
 const DESKTOP = { width: 1440, height: 900 };
 const PHONE = { width: 390, height: 844 };
-const DETAIL_CHANGE = 'add-saved-addresses';
-// What the animation checks off, in order: a "Ready to apply" change starts (moves to
-// In progress), then an almost finished one completes (moves to Complete).
-const LIVE_STEPS = [
-  { repo: 'payments-api', name: 'add-partial-refunds', task: '1.1', expect: '1/10 tasks', hold: 1.8 },
-  { repo: 'storefront', name: 'add-saved-addresses', task: '3.3', expect: '8/9 tasks', hold: 1.2 },
-  { repo: 'storefront', name: 'add-saved-addresses', task: '3.4', expect: '9/9 tasks', hold: 2.6 },
-];
-
+// The change whose review is shown: an agent finished it in this worktree.
+const REVIEW_BRANCH = 'agent/webhook-backoff';
 function freePort() {
   return new Promise((resolve, reject) => {
     const srv = net.createServer();
@@ -82,12 +77,6 @@ async function startServer(workspace) {
   }
   child.kill();
   throw new Error('backend did not start within 10s');
-}
-
-async function pinnedNow(base) {
-  const { ideas } = await (await fetch(`${base}/api/ideas`)).json();
-  const newest = Math.max(...ideas.map((i) => Date.parse(i.createdAt)));
-  return new Date(newest + 26 * 3600 * 1000);
 }
 
 async function newPage(browser, { viewport, scale, theme, now }) {
@@ -129,16 +118,12 @@ async function shot(page, name, options = {}) {
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'openspec-ui-shots-'));
 const workspace = path.join(tmp, 'fernhill');
-fs.cpSync(path.join(root, 'demo'), workspace, {
-  recursive: true,
-  filter: (src) => !/[/\\](\.cache|src|node_modules)$/.test(src) && !src.endsWith('generate.mjs'),
-});
+const now = prepareDemoWorkspace(root, workspace);
 fs.mkdirSync(outDir, { recursive: true });
 
 const { base, child } = await startServer(workspace);
 const browser = await chromium.launch({ channel: 'chrome' });
 try {
-  const now = await pinnedNow(base);
   console.log(`server ${base}, clock pinned to ${now.toISOString()}`);
 
   for (const theme of ['light', 'dark']) {
@@ -159,69 +144,16 @@ try {
   if (want('change-detail')) {
     const page = await newPage(browser, { viewport: DESKTOP, scale: 2, theme: 'light', now });
     await openBoard(page, base);
-    await page.getByText(DETAIL_CHANGE, { exact: true }).first().click();
+    await page.getByRole('region', { name: 'Needs you' }).getByRole('listitem').filter({ hasText: REVIEW_BRANCH }).getByRole('button').click();
     const dialog = page.getByRole('dialog');
-    await dialog.waitFor();
-    await dialog.getByRole('tab', { name: /tasks/i }).click();
+    await dialog.getByRole('tab', { name: 'Review', selected: true }).waitFor();
+    await dialog.getByRole('region', { name: 'Tasks', exact: true }).waitFor();
     await page.waitForTimeout(400);
     await shot(page, 'change-detail');
     await page.context().close();
   }
-
-  if (want('live-update')) await liveUpdate(browser, base, now);
 } finally {
   await browser.close();
   child.kill();
   fs.rmSync(tmp, { recursive: true, force: true });
-}
-
-// A short loop of the board reacting to an agent checking off tasks: discrete frames of
-// the real UI (crisper than screen recording), assembled by ffmpeg with a shared palette.
-async function liveUpdate(browser, base, now) {
-  const ffmpeg = process.env.FFMPEG || 'ffmpeg';
-  try {
-    execFileSync(ffmpeg, ['-version'], { stdio: 'ignore' });
-  } catch {
-    console.warn('  live-update skipped: ffmpeg not found (set FFMPEG=/path/to/ffmpeg)');
-    return;
-  }
-  const page = await newPage(browser, { viewport: DESKTOP, scale: 2, theme: 'light', now });
-  await openBoard(page, base);
-  // Crop to the three columns the cards move through, so the text stays readable.
-  const from = await page.locator('section[aria-label="Ready to apply"]').boundingBox();
-  const to = await page.locator('section[aria-label="Complete"]').boundingBox();
-  const clip = { x: from.x - 12, y: from.y - 10, width: to.x + to.width - from.x + 24, height: 600 };
-  const frames = fs.mkdtempSync(path.join(tmp, 'frames-'));
-  const list = [];
-  const frame = async (seconds) => {
-    const file = path.join(frames, `${String(list.length).padStart(2, '0')}.png`);
-    await page.screenshot({ path: file, clip });
-    list.push({ file, seconds });
-  };
-  const check = async (step, expectText) => {
-    const file = path.join(workspace, step.repo, 'openspec/changes', step.name, 'tasks.md');
-    const text = fs.readFileSync(file, 'utf8');
-    fs.writeFileSync(file, text.replace(`- [ ] ${step.task}`, `- [x] ${step.task}`));
-    await page.getByText(expectText, { exact: true }).first().waitFor({ timeout: 10000 });
-    await page.waitForTimeout(300);
-  };
-
-  await frame(2.0);
-  for (const step of LIVE_STEPS) {
-    await check(step, step.expect);
-    await frame(step.hold);
-  }
-  await page.context().close();
-
-  const concat = list.map((f) => `file '${f.file}'\nduration ${f.seconds}`).join('\n');
-  // The concat demuxer ignores the last duration unless the last file is repeated.
-  const listFile = path.join(frames, 'list.txt');
-  fs.writeFileSync(listFile, `${concat}\nfile '${list.at(-1).file}'\n`);
-  const out = path.join(outDir, 'live-update.gif');
-  execFileSync(ffmpeg, [
-    '-v', 'error', '-y', '-f', 'concat', '-safe', '0', '-i', listFile,
-    '-vf', 'split[a][b];[a]palettegen=max_colors=128:stats_mode=full[p];[b][p]paletteuse=dither=none',
-    '-loop', '0', out,
-  ]);
-  console.log(`  ${path.relative(root, out)}`);
 }
