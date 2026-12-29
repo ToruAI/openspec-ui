@@ -12,6 +12,8 @@ on:
       - scripts/demo-snapshot.mjs
       - scripts/lib/**
       - scripts/build-demo.mjs
+      - scripts/demo-about.html
+      - docs/images/social.png
       - .github/workflows/pages.yml
   workflow_dispatch:
 

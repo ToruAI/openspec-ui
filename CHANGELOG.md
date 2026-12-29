@@ -20,6 +20,7 @@ The version number lives in `VERSION` and is stamped on `main` at merge — pull
 
 ### Changed
 - **Described for software factories.** The README, package descriptions, the agent skill and the texts in the app now say what the board is for: the place where a person sees what the agents' work needs from them. It still runs no agents and changes no specs. The README screenshots and the live demo show the queue, two worktrees and the review.
+- **Easier to find and to share.** The npm page now opens with what the board is for and the film; the live demo says in plain HTML what it is (for search engines and assistants that do not run JavaScript) and a link to it shows a card with the name and the command.
 - **The npm package is named `openspec-web`** (`npx openspec-web`). npm refused `openspec-ui` as too similar to an existing package, so 0.3.0 never reached npm under that name; the command it installs, the binary and everything else are still `openspec-ui`.
 
 ## [0.3.0] - 2026-11-11

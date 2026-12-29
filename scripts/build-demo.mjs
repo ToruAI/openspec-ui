@@ -30,6 +30,15 @@ execFileSync(npx, ['tsc', '-b'], { cwd: frontend, stdio: 'inherit' });
 execFileSync(npx, ['vite', 'build', '--mode', 'demo'], { cwd: frontend, stdio: 'inherit' });
 
 fs.copyFileSync(snapshot, path.join(dist, 'snapshot.json'));
+fs.copyFileSync(path.join(root, 'docs/images/social.png'), path.join(dist, 'social.png'));
+
+// The demo is the project's public page. A search engine or an assistant that fetches it
+// without running JavaScript would find an empty page, so say in plain HTML what this is.
+const index = path.join(dist, 'index.html');
+const about = fs.readFileSync(path.join(root, 'scripts/demo-about.html'), 'utf8');
+const html = fs.readFileSync(index, 'utf8');
+if (!html.includes('<div id="root"></div>')) throw new Error('index.html has no empty #root to describe');
+fs.writeFileSync(index, html.replace('<div id="root"></div>', `<div id="root"></div>\n${about}`));
 // Pages serves 404.html for unknown paths; the app has no routes, so send them to the board.
 fs.copyFileSync(path.join(dist, 'index.html'), path.join(dist, '404.html'));
 // No Jekyll processing of the output.

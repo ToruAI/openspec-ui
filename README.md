@@ -13,9 +13,9 @@ npx openspec-web
 
 Run it in a repo, or in a folder that holds several. It finds every `openspec/` directory and the git worktrees of those repos, opens the board in your browser (when started from a terminal), and updates as files change. **[Try the live demo](https://toruai.github.io/openspec-ui/)** with sample data, nothing to install.
 
-<img src="docs/images/film.gif" alt="OpenSpec UI in 25 seconds: cards move between columns as agents check off tasks, an agent's worktree has its own card with the branch name, a finished change lands in the Needs you queue and the browser notifies, its review opens with goal, spec changes and tasks side by side, and the same queue on a phone" width="100%">
+<img src="docs/images/film.gif" alt="OpenSpec UI in 20 seconds: cards move between columns as agents check off tasks, an agent's worktree has its own card with the branch name, a finished change lands in the Needs you queue and the browser notifies, its review opens with goal, spec changes and tasks side by side, and the same queue on a phone" width="100%">
 
-## Why a factory needs a board
+## Why a software factory needs a board
 
 In a software factory you define the problem and set up the evaluation, and agents solve it. A few agents in a few worktrees already write more than you can follow in their terminals, and most of it does not need you. What needs you is a short list: a plan that is ready and nobody started, a change whose tasks are all checked and nobody reviewed, a change OpenSpec can no longer read. OpenSpec UI puts that list first and shows everything else behind it.
 
