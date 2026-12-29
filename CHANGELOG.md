@@ -16,6 +16,7 @@ The version number lives in `VERSION` and is stamped on `main` at merge — pull
 - **Worktree cards.** A change that an agent works on in a worktree gets its own card with the branch name, counted under its repo.
 - A change that an agent has taken up in a worktree no longer waits in the queue as "ready to start" in the main checkout.
 - `npm run e2e`: an end-to-end test of the board in Chrome, at desktop and phone width, on a copy of the demo.
+- A 30-second film of the board at work on the demo, recorded from the real app by `scripts/film/`; the README opens with it.
 
 ### Changed
 - **Described for software factories.** The README, package descriptions, the agent skill and the texts in the app now say what the board is for: the place where a person sees what the agents' work needs from them. It still runs no agents and changes no specs. The README screenshots and the live demo show the queue, two worktrees and the review.

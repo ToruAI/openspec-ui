@@ -46,5 +46,6 @@ The `OpenSpec conformance` workflow does the same with the newest OpenSpec relea
 
 ## Screenshots and the live demo
 
-- `npm run screenshots` regenerates `docs/images/` from the real app on a copy of `demo/` (uses your installed Chrome and `ffmpeg` for the GIF).
+- `npm run screenshots` regenerates the pictures in `docs/images/` from the real app on a copy of `demo/` (uses your installed Chrome).
+- The film at the top of the README is recorded from the real app too: `scripts/film/record.mjs` plays the agents on the demo and takes the frames, `scripts/film/render.mjs` adds the camera, captions and title cards and encodes it (needs `ffmpeg`). The notification box and the mouse pointer are drawn; everything else is the board.
 - `cd frontend && npm run snapshot:demo && npm run build:demo` rebuilds the static live demo; the Pages workflow does this on every push to `main`.
