@@ -185,7 +185,7 @@ describe('what waits for a person', () => {
 
   it('says what the files say and no more', () => {
     expect(attentionDetail(waits('a', 'review', null, { taskStats: { done: 8, total: 8 } }))).toBe('8/8 checked, not verified');
-    expect(attentionDetail(waits('a', 'ready', null))).toBe('0/4 tasks, none started');
+    expect(attentionDetail(waits('a', 'ready', null))).toBe('0/4 tasks checked');
     const early = waits('a', 'missing_artifacts', null, {
       taskStats: { done: 1, total: 4 },
       artifacts: [artifact('design', 'ready'), artifact('tasks', 'done')],

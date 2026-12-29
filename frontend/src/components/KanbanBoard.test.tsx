@@ -281,7 +281,7 @@ describe('KanbanBoard', () => {
         expect(rows[0]).toHaveTextContent('12 min');
         expect(rows[0]).toHaveTextContent('api');
         expect(rows[0]).toHaveTextContent('agent/refunds');
-        expect(rows[1]).toHaveTextContent('Ready to start · 0/3 tasks, none started');
+        expect(rows[1]).toHaveTextContent('Ready to start · 0/3 tasks checked');
         fireEvent.click(within(rows[0]).getByRole('button'));
         expect(onCardClick).toHaveBeenCalledWith(finished);
       });

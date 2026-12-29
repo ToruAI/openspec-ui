@@ -81,7 +81,7 @@ export function NeedsYouList({ changes, repoOf, now, onOpen }: NeedsYouListProps
   if (changes.length === 0) {
     return (
       <div className="rounded-lg border border-dashed border-border/80 px-3 py-6 text-center text-xs text-muted-foreground">
-        Nothing waits for you
+        Nothing needs you
       </div>
     );
   }

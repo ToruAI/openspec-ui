@@ -236,7 +236,7 @@ export const ATTENTION: Record<AttentionKind, AttentionMeta> = {
 
 export const NEEDS_YOU_META = {
   label: 'Needs you',
-  hint: 'What waits for a person, in every repo. Most urgent first.',
+  hint: 'Changes waiting on you across all repos, most urgent first.',
 };
 
 const text = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
@@ -259,7 +259,7 @@ export function attentionDetail(change: Change): string {
     case 'review':
       return `${count} checked, not verified`;
     case 'ready':
-      return `${count} tasks, none started`;
+      return `${count} tasks checked`;
     case 'missing_artifacts': {
       const missing = missingForApply(change);
       return missing.length > 0 ? `${count} checked, no ${missing.join(' or ')}` : change.attention.reason;

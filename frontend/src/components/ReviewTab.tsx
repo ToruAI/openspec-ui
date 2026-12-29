@@ -54,22 +54,22 @@ function Verdict({ change, branch }: { change: Change; branch?: string | null })
     );
   } else if (kind === 'ready') {
     headline = `Planned and not started: 0/${stats?.total ?? 0} tasks checked`;
-    note = 'Everything the workflow requires before work begins is written. It waits for someone to start it.';
+    note = 'All required artifacts are in place. Work can begin.';
   } else if (kind === 'missing_artifacts' || kind === 'unreadable') {
     headline = change.attention!.reason;
     note =
       kind === 'missing_artifacts'
-        ? 'Tasks are being checked before the workflow says work may begin. Write what is missing, or stop the work.'
+        ? 'Some tasks are checked, but a required artifact is missing. Write the missing artifact or pause work on this change.'
         : 'Fix the change folder so OpenSpec can read it. Until then the board cannot tell its stage.';
   } else if (stage === 'in_progress') {
     headline = `${count} tasks checked`;
-    note = 'Work is under way. Nothing waits for you here.';
+    note = 'Work is under way. Nothing needs you here.';
   } else if (stage === 'archived') {
     headline = 'Archived';
     note = 'This change is done and its spec deltas are merged into the specs.';
   } else {
     headline = waitingSummary(changeArtifacts(change)) ?? 'Being planned';
-    note = 'Planning is not finished. Nothing waits for you here.';
+    note = 'Planning is not finished. Nothing needs you here.';
   }
   const meta = kind ? ATTENTION[kind] : null;
   const command = `openspec archive ${shellWord(change.name)}`;
