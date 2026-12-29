@@ -23,7 +23,18 @@ Every change returned by the API SHALL carry `attention`, which is `null` or an 
 - **THEN** the endpoint returns an empty `items` list
 
 ### Requirement: Linked git worktrees
-The server SHALL show linked git worktrees of each source repo as sources with `worktree: {of, branch}`, found from the repo's `.git/worktrees/` entries without running git. A worktree source SHALL list only active changes whose files differ from the same change in the main checkout or that do not exist there. `--no-worktrees` SHALL turn this off.
+The server SHALL show linked git worktrees of each source repo as sources with `worktree: {of, branch}`, found from the repo's `.git/worktrees/` entries without running git. A folder SHALL count as a worktree only when its own `.git` file points back at that entry. `--no-worktrees` SHALL turn worktree sources off.
+
+#### Scenario: An entry names a folder that is not a checkout of the repo
+- **WHEN** an entry under `.git/worktrees/` names a folder whose `.git` file does not point back at it
+- **THEN** the folder is not shown
+
+#### Scenario: A worktree created while the server runs
+- **WHEN** a linked worktree with a differing change is added after startup
+- **THEN** it appears in `GET /api/sources` without a restart and clients receive an update event
+
+### Requirement: What a worktree lists
+A worktree source SHALL list only active changes that have a file which differs from the same file in the main checkout and was modified later, or a file the main checkout lacks, or that do not exist in the main checkout and were not archived there. Specs and ideas SHALL be read and written for main checkouts only.
 
 #### Scenario: An agent works in a worktree
 - **WHEN** a task is checked in a change inside a linked worktree and not in the main checkout
@@ -33,12 +44,12 @@ The server SHALL show linked git worktrees of each source repo as sources with `
 - **WHEN** a worktree's changes are identical to the main checkout's
 - **THEN** no change is listed for the worktree source
 
-#### Scenario: A worktree created while the server runs
-- **WHEN** a linked worktree with a differing change is added after startup
-- **THEN** it appears in `GET /api/sources` without a restart and clients receive an update event
+#### Scenario: Writing an idea to a worktree
+- **WHEN** an idea is created with a worktree's source id
+- **THEN** the request is refused and nothing is written
 
 ### Requirement: A change taken up in a worktree does not wait for a start
-When a linked worktree lists a change, the main checkout's copy of that change SHALL NOT carry the `ready` attention, because the work has started elsewhere.
+When a linked worktree lists a change with at least one task checked, the main checkout's copy of that change SHALL NOT carry the `ready` attention, because the work has started elsewhere.
 
 #### Scenario: An agent starts a planned change in its worktree
 - **WHEN** a change is planned in the main checkout and a worktree has checked its first task

@@ -70,9 +70,11 @@ impl AppState {
         if !enabled {
             return false;
         }
-        let expanded = crate::worktrees::expand(base);
+        let expanded = crate::worktrees::expand(base.clone());
         let mut inner = self.inner.write().await;
-        if inner.sources == expanded {
+        // The project list was replaced while we looked: that update already
+        // looked for worktrees itself, and ours is about the old list.
+        if inner.base != base || !inner.worktrees || inner.sources == expanded {
             return false;
         }
         inner.sources = expanded;

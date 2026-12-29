@@ -7,6 +7,7 @@ import {
   branchOf,
   defaultMobileStage,
   repoIdOf,
+  shellWord,
   matchesQuery,
   repoColor,
   repoSummaries,
@@ -173,6 +174,13 @@ describe('what waits for a person', () => {
       waits('gone', 'review', '2026-12-01T10:00:00Z', { status: 'archived' }),
     ]);
     expect(queue.map((c) => c.id)).toEqual(['broken', 'early', 'review-old', 'review-new', 'ready-new']);
+  });
+
+  it('puts a change without a time last within its kind, as the server does', () => {
+    const queue = attentionQueue([waits('no-time', 'review', null), waits('timed', 'review', '2026-12-29T10:00:00Z')]);
+    expect(queue.map((c) => c.id)).toEqual(['timed', 'no-time']);
+    expect(shellWord('add-refunds')).toBe('add-refunds');
+    expect(shellWord("it's; rm -rf")).toBe("'it'\\''s; rm -rf'");
   });
 
   it('says what the files say and no more', () => {

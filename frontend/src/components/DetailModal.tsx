@@ -22,8 +22,8 @@ interface DetailModalProps {
   branch?: string | null;
 }
 
-/** The tab that puts goal, spec changes and tasks next to each other. */
-const REVIEW_TAB = 'review';
+/** The tab that puts goal, spec changes and tasks next to each other. Not a name a schema can give an artifact. */
+const REVIEW_TAB = '::review';
 
 const prose =
   'prose prose-sm dark:prose-invert max-w-none prose-headings:font-semibold prose-a:text-primary prose-code:text-sm break-words';

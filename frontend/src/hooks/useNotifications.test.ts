@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import type { Change } from '../types';
 import { attentionKinds, newlyWaiting } from './useNotifications';
 
@@ -22,5 +22,45 @@ describe('notifications', () => {
     const seen = attentionKinds([change('a', 'ready'), change('b', 'review')]);
     const news = newlyWaiting(seen, [change('a', 'review'), change('b', 'review', 'archived')]);
     expect(news.map((c) => c.id)).toEqual(['a']);
+  });
+});
+
+describe('useNotifications', () => {
+  it('takes the first good load as the baseline and tells many arrivals in one notification', async () => {
+    const { renderHook, act } = await import('@testing-library/react');
+    const { useNotifications } = await import('./useNotifications');
+    const shown: string[] = [];
+    class FakeNotification {
+      static permission = 'granted';
+      static requestPermission = async () => 'granted';
+      onclick: (() => void) | null = null;
+      constructor(title: string) {
+        shown.push(title);
+      }
+      close() {}
+    }
+    Object.defineProperty(window, 'Notification', { value: FakeNotification, configurable: true });
+    localStorage.setItem('openspec-notify', 'true');
+    const focus = vi.spyOn(document, 'hasFocus').mockReturnValue(false);
+    const options = (changes: Change[], ready: boolean) => ({ changes, ready, whereOf: () => 'web', onOpen: () => {} });
+
+    const hook = renderHook((props) => useNotifications(props), { initialProps: options([], false) });
+    expect(hook.result.current.state).toBe('on');
+    // The first load failed: nothing is a baseline yet, and nothing is news.
+    hook.rerender(options([], false));
+    hook.rerender(options([change('a', 'review'), change('b', 'ready')], true));
+    expect(shown).toEqual([]);
+    hook.rerender(options([change('a', 'review'), change('b', 'ready'), change('c', 'review')], true));
+    expect(shown).toEqual(['c: review']);
+    hook.rerender(options(['a', 'b', 'c', 'd', 'e', 'f', 'g'].map((id) => change(id, 'review')), true));
+    // d, e, f and g are new, and b now waits for a different reason: five at once, told together.
+    expect(shown).toEqual(['c: review', '5 changes need you']);
+    // Looking at the board: the queue shows it, no notification.
+    focus.mockReturnValue(true);
+    hook.rerender(options(['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'].map((id) => change(id, 'review')), true));
+    expect(shown).toHaveLength(2);
+    await act(async () => hook.result.current.toggle());
+    expect(hook.result.current.state).toBe('off');
+    expect(localStorage.getItem('openspec-notify')).toBe('false');
   });
 });

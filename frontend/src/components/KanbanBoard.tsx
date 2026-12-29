@@ -407,6 +407,8 @@ export function KanbanBoard({
       mobileColumn && mobileColumns.includes(mobileColumn)
         ? mobileColumn
         : defaultMobileStage(Object.fromEntries(mobileColumns.map((k) => [k, mobileCount(k)])));
+    // Chosen once: a tab that opened on In progress stays there when the counts change under the reader.
+    if (mobileColumn !== active) setMobileColumn(active);
     const activeIndex = Math.max(0, mobileColumns.indexOf(active));
 
     const go = (index: number) => {

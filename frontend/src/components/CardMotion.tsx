@@ -33,7 +33,10 @@ function reducedMotion(): boolean {
  */
 export class CardMotion extends Component<CardMotionProps> {
   private root = createRef<HTMLDivElement>();
+  /** Slides and fades on the cards themselves, by card id. */
   private running = new Map<string, Animation[]>();
+  /** Travels between columns, by card id: the hidden card and its travelling copy. */
+  private flying = new Map<string, Animation[]>();
 
   private cards(): HTMLElement[] {
     return Array.from(this.root.current?.querySelectorAll<HTMLElement>('[data-card-id]') ?? []);
@@ -51,43 +54,79 @@ export class CardMotion extends Component<CardMotionProps> {
   componentDidUpdate(_prev: CardMotionProps, _state: unknown, before: Map<string, Seen> | null) {
     if (!before || before.size === 0) return;
     const cards = this.cards().filter((el) => typeof el.animate === 'function');
+    const present = new Set(cards.map((el) => el.dataset.cardId!));
+    // A card that left the board takes its motion with it.
+    for (const map of [this.running, this.flying]) {
+      for (const [id, list] of map) if (!present.has(id)) this.cancel(map, id, list);
+    }
     const flights = cards.filter((el) => {
       const was = before.get(el.dataset.cardId!);
       return was && was.stage !== (el.dataset.stage ?? null);
     });
     if (flights.length > MAX_FLIGHTS) return;
+    const frame = this.root.current!.getBoundingClientRect();
+    const inView = (r: DOMRect) => r.bottom > frame.top && r.top < frame.bottom && r.right > frame.left && r.left < frame.right;
 
     for (const el of cards) {
       const id = el.dataset.cardId!;
       const was = before.get(id);
-      this.running.get(id)?.forEach((a) => a.cancel());
-      this.running.delete(id);
+      // A slide in progress continues from where the card is on screen now.
+      this.cancel(this.running, id);
       const now = el.getBoundingClientRect();
       if (!now.height) continue;
       if (!was) {
-        this.track(id, el.animate({ opacity: [0, 1], translate: ['0 -8px', '0 0'] }, { duration: 260, easing: OUT }));
+        this.track(this.running, id, el.animate({ opacity: [0, 1], translate: ['0 -8px', '0 0'] }, { duration: 260, easing: OUT }));
         continue;
       }
       const dx = was.rect.left - now.left;
       const dy = was.rect.top - now.top;
+      // Nothing moved for this card: a travel that is under way goes on undisturbed.
       if (Math.abs(dx) < 1 && Math.abs(dy) < 1) continue;
-      if (flights.includes(el)) this.fly(id, el, was.rect, now);
-      else this.track(id, el.animate({ translate: [`${dx}px ${dy}px`, '0 0'] }, { duration: 300, easing: OUT }));
+      this.cancel(this.flying, id);
+      // A card scrolled out of sight would travel across the header or the footer.
+      if (flights.includes(el) && inView(was.rect) && inView(now)) this.fly(id, el, was.rect, now);
+      else if (flights.includes(el)) this.track(this.running, id, el.animate({ opacity: [0, 1] }, { duration: 260, easing: OUT }));
+      else this.track(this.running, id, el.animate({ translate: [`${dx}px ${dy}px`, '0 0'] }, { duration: 300, easing: OUT }));
     }
   }
 
   componentWillUnmount() {
-    this.running.forEach((list) => list.forEach((a) => a.cancel()));
+    this.stopFlights();
+    for (const [id, list] of this.running) this.cancel(this.running, id, list);
   }
 
-  private track(id: string, animation: Animation) {
-    this.running.set(id, [...(this.running.get(id) ?? []), animation]);
+  private cancel(map: Map<string, Animation[]>, id: string, list = map.get(id)) {
+    map.delete(id);
+    list?.forEach((a) => a.cancel());
+  }
+
+  /** Remember a running animation so a newer update can cut it short; forget it when it ends. */
+  private track(map: Map<string, Animation[]>, id: string, animation: Animation) {
+    map.set(id, [...(map.get(id) ?? []), animation]);
+    const forget = () => {
+      const left = (map.get(id) ?? []).filter((a) => a !== animation);
+      if (left.length > 0) map.set(id, left);
+      else map.delete(id);
+      if (map === this.flying && map.size === 0) window.removeEventListener('scroll', this.stopFlights, true);
+    };
+    animation.finished.then(forget, forget);
   }
 
   /**
+   * The travelling copy is pinned to the window while the real card scrolls
+   * with its column: once anything scrolls, the copy would land in the wrong
+   * place, so the travel ends and the real card shows where it is.
+   */
+  private stopFlights = () => {
+    for (const [id, list] of this.flying) this.cancel(this.flying, id, list);
+    window.removeEventListener('scroll', this.stopFlights, true);
+  };
+
+  /**
    * Columns scroll, so a card moving out of one would be cut off at its edge.
-   * A copy travels above the page instead; the real card is already in its new
-   * place, invisible but clickable, and takes over when the copy arrives.
+   * A copy travels above the board instead (and below the header and any open
+   * dialog); the real card is already in its new place, invisible but
+   * clickable, and takes over when the copy arrives.
    */
   private fly(id: string, el: HTMLElement, from: DOMRect, to: DOMRect) {
     const ghost = el.cloneNode(true) as HTMLElement;
@@ -102,7 +141,7 @@ export class CardMotion extends Component<CardMotionProps> {
       width: `${to.width}px`,
       height: `${to.height}px`,
       margin: '0',
-      zIndex: '60',
+      zIndex: '30',
       pointerEvents: 'none',
       boxShadow: '0 18px 40px -12px rgb(0 0 0 / 0.35)',
     });
@@ -126,6 +165,7 @@ export class CardMotion extends Component<CardMotionProps> {
       () => {
         if (!el.isConnected) return;
         this.track(
+          this.running,
           id,
           el.animate(
             { boxShadow: ['0 0 0 2px var(--ring), 0 0 0 0 transparent', '0 0 0 2px transparent, 0 0 0 0 transparent'] },
@@ -135,7 +175,9 @@ export class CardMotion extends Component<CardMotionProps> {
       },
       () => {}
     );
-    this.running.set(id, [hide, travel]);
+    this.track(this.flying, id, hide);
+    this.track(this.flying, id, travel);
+    window.addEventListener('scroll', this.stopFlights, true);
   }
 
   render() {

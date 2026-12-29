@@ -9,15 +9,49 @@
 //! <repo>/.git/worktrees/<name>/HEAD     `ref: refs/heads/<branch>` or a commit id
 //! ```
 //!
-//! Those two files are all that is read outside `openspec/`. No git command is
-//! run and nothing is written.
+//! and each worktree points back from its own `.git` file (`gitdir: <that
+//! folder>`). A folder counts as a worktree only when both directions agree,
+//! as for git itself, so an entry cannot name a folder that is not a checkout
+//! of this repo. Those small text files are all that is read outside
+//! `openspec/`. No git command is run and nothing is written.
 
 use crate::config::{Source, Worktree};
 use std::collections::HashSet;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 
 /// More than this in one repo is not a board any more; the rest is ignored.
 const MAX_PER_REPO: usize = 64;
+/// Git's bookkeeping files hold one short line.
+const MAX_LINE_FILE: u64 = 4096;
+
+/// A small text file, or nothing when it is missing, a folder, or not small.
+fn read_line_file(path: &Path) -> Option<String> {
+    // Checked before opening: a link is not followed and a pipe is not waited on.
+    if !std::fs::symlink_metadata(path).ok()?.is_file() {
+        return None;
+    }
+    let file = std::fs::File::open(path).ok()?;
+    let mut text = String::new();
+    file.take(MAX_LINE_FILE + 1).read_to_string(&mut text).ok()?;
+    (text.len() as u64 <= MAX_LINE_FILE).then_some(text)
+}
+
+/// A path written in one of git's files, relative ones against `base`.
+fn path_in(text: &str, base: &Path) -> PathBuf {
+    let path = Path::new(text.trim());
+    if path.is_absolute() { path.to_path_buf() } else { base.join(path) }
+}
+
+/// The checkout an entry under `.git/worktrees/` names, when that checkout's
+/// own `.git` file names the entry.
+fn checkout_of(entry: &Path) -> Option<PathBuf> {
+    let dot_git = path_in(&read_line_file(&entry.join("gitdir"))?, entry);
+    let checkout = dot_git.parent()?.to_path_buf();
+    let back = read_line_file(&checkout.join(".git"))?;
+    let back = path_in(back.trim().strip_prefix("gitdir:")?, &checkout);
+    (back.canonicalize().ok()? == entry.canonicalize().ok()?).then_some(checkout)
+}
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Linked {
@@ -61,15 +95,18 @@ pub fn linked_worktrees(openspec_dir: &Path) -> Vec<Linked> {
     let mut seen = HashSet::new();
     names
         .into_iter()
-        .take(MAX_PER_REPO)
+        // Git leaves entries behind for deleted worktrees: look at more than we show.
+        .take(MAX_PER_REPO * 8)
         .filter_map(|entry| {
-            let gitdir = std::fs::read_to_string(entry.join("gitdir")).ok()?;
-            let branch = branch_of(&std::fs::read_to_string(entry.join("HEAD")).ok()?)?;
-            let checkout = Path::new(gitdir.trim()).parent()?.to_path_buf();
+            let branch = branch_of(&read_line_file(&entry.join("HEAD"))?)?;
+            let checkout = checkout_of(&entry)?;
             let openspec = checkout.join(relative).canonicalize().ok()?;
+            // The OpenSpec folder must be inside the checkout, not a link out of it.
+            let inside = openspec.starts_with(checkout.canonicalize().ok()?);
             let real = openspec.join("changes").is_dir() || openspec.join("specs").is_dir();
-            (real && openspec != openspec_dir && seen.insert(openspec.clone())).then_some(Linked { openspec, branch })
+            (inside && real && openspec != openspec_dir && seen.insert(openspec.clone())).then_some(Linked { openspec, branch })
         })
+        .take(MAX_PER_REPO)
         .collect()
 }
 
@@ -163,6 +200,52 @@ mod tests {
                 Linked { openspec: base.join("elsewhere/b/openspec"), branch: "0123456".into() },
             ]
         );
+    }
+
+    #[test]
+    fn a_folder_that_does_not_point_back_is_not_a_worktree() {
+        let tmp = tempfile::tempdir().unwrap();
+        let base = tmp.path().canonicalize().unwrap();
+        let repo = main_repo(&base, "shop");
+        // Someone else's project, named by a hand-written entry in this repo.
+        let other = base.join("other-project");
+        fs::create_dir_all(other.join("openspec/changes")).unwrap();
+        fs::create_dir_all(other.join(".git")).unwrap();
+        let admin = repo.join(".git/worktrees/fake");
+        fs::create_dir_all(&admin).unwrap();
+        fs::write(admin.join("gitdir"), format!("{}\n", other.join(".git").display())).unwrap();
+        fs::write(admin.join("HEAD"), "ref: refs/heads/main\n").unwrap();
+        // A checkout of another repo that points somewhere else.
+        let elsewhere = base.join("elsewhere");
+        fs::create_dir_all(elsewhere.join("openspec/changes")).unwrap();
+        fs::write(elsewhere.join(".git"), format!("gitdir: {}\n", base.join("another/.git/worktrees/x").display())).unwrap();
+        let admin = repo.join(".git/worktrees/elsewhere");
+        fs::create_dir_all(&admin).unwrap();
+        fs::write(admin.join("gitdir"), format!("{}\n", elsewhere.join(".git").display())).unwrap();
+        fs::write(admin.join("HEAD"), "ref: refs/heads/main\n").unwrap();
+        // A real one, with the relative paths newer git versions can write.
+        link(&repo, "real", &base.join("wt/real"), "ref: refs/heads/agent/real", true);
+        fs::write(repo.join(".git/worktrees/real/gitdir"), "../../../../wt/real/.git\n").unwrap();
+        fs::write(base.join("wt/real/.git"), "gitdir: ../../shop/.git/worktrees/real\n").unwrap();
+
+        let found = linked_worktrees(&repo.join("openspec"));
+        assert_eq!(found.iter().map(|l| l.branch.as_str()).collect::<Vec<_>>(), vec!["agent/real"]);
+    }
+
+    #[test]
+    fn stale_entries_do_not_use_up_the_limit() {
+        let tmp = tempfile::tempdir().unwrap();
+        let base = tmp.path().canonicalize().unwrap();
+        let repo = main_repo(&base, "shop");
+        for i in 0..MAX_PER_REPO + 6 {
+            // Entries git left behind: the checkout is gone.
+            let admin = repo.join(".git/worktrees").join(format!("a-gone-{i:03}"));
+            fs::create_dir_all(&admin).unwrap();
+            fs::write(admin.join("gitdir"), format!("{}\n", base.join(format!("gone/{i}/.git")).display())).unwrap();
+            fs::write(admin.join("HEAD"), "ref: refs/heads/gone\n").unwrap();
+        }
+        link(&repo, "z-live", &base.join("wt/live"), "ref: refs/heads/agent/live", true);
+        assert_eq!(linked_worktrees(&repo.join("openspec")).len(), 1);
     }
 
     #[test]

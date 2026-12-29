@@ -8,8 +8,11 @@ use super::contain::Root;
 use super::{Artifact, ArtifactStatus, ChangeStatus, TaskStats};
 use serde::Serialize;
 use std::collections::hash_map::DefaultHasher;
-use std::hash::{Hash, Hasher};
+use std::collections::HashMap;
+use std::hash::Hasher;
+use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
 use std::time::SystemTime;
 use walkdir::WalkDir;
 
@@ -127,15 +130,57 @@ pub fn rfc3339(time: SystemTime) -> String {
     chrono::DateTime::<chrono::Utc>::from(time).to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
 }
 
-/// Same value for two change folders exactly when they hold the same files
-/// with the same bytes. Compared within one process only.
-pub fn fingerprint(change_path: &Path, root: &Root) -> u64 {
-    let mut hasher = DefaultHasher::new();
-    for (rel, path) in change_files(change_path, root) {
-        rel.hash(&mut hasher);
-        std::fs::read(&path).unwrap_or_default().hash(&mut hasher);
+/// Content hashes of files already read, by path, valid while size and time
+/// stay the same. Comparing a worktree with its main checkout happens on every
+/// read of the board; without this every file would be read again each time.
+type Seen = HashMap<PathBuf, (u64, SystemTime, u64)>;
+static HASHES: OnceLock<Mutex<Seen>> = OnceLock::new();
+const MAX_HASHES: usize = 20_000;
+
+fn content_hash(path: &Path, meta: &std::fs::Metadata) -> Option<u64> {
+    let modified = meta.modified().ok()?;
+    let cache = HASHES.get_or_init(Default::default);
+    if let Some((len, time, hash)) = cache.lock().ok()?.get(path) {
+        if *len == meta.len() && *time == modified {
+            return Some(*hash);
+        }
     }
-    hasher.finish()
+    let mut file = std::fs::File::open(path).ok()?;
+    let mut hasher = DefaultHasher::new();
+    let mut chunk = [0u8; 64 * 1024];
+    loop {
+        let n = file.read(&mut chunk).ok()?;
+        if n == 0 {
+            break;
+        }
+        hasher.write(&chunk[..n]);
+    }
+    let hash = hasher.finish();
+    let mut seen = cache.lock().ok()?;
+    if seen.len() >= MAX_HASHES {
+        seen.clear();
+    }
+    seen.insert(path.to_path_buf(), (meta.len(), modified, hash));
+    Some(hash)
+}
+
+/// Whether the copy of a change in a worktree (`ours`) has moved on from the
+/// main checkout's copy (`theirs`): it has a file the other lacks, or a file
+/// that differs and was written later than its counterpart. Compared file by
+/// file, so an edit to the proposal in the main checkout does not hide tasks
+/// an agent checked in the worktree.
+pub fn moved_on(ours: &Path, ours_root: &Root, theirs: &Path, theirs_root: &Root) -> bool {
+    let main: HashMap<String, PathBuf> = change_files(theirs, theirs_root).into_iter().collect();
+    change_files(ours, ours_root).into_iter().any(|(rel, path)| {
+        let Some(other) = main.get(&rel) else {
+            return true;
+        };
+        let (Ok(a), Ok(b)) = (path.metadata(), other.metadata()) else {
+            return false;
+        };
+        let later = matches!((a.modified(), b.modified()), (Ok(x), Ok(y)) if x > y);
+        later && (a.len() != b.len() || content_hash(&path, &a) != content_hash(other, &b))
+    })
 }
 
 #[cfg(test)]

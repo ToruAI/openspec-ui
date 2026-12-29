@@ -48,8 +48,8 @@ export function CopyButton({ text, label, className }: { text: string; label: st
           aria-hidden
         />
       </button>
-      <span className="sr-only" role="status">
-        {state === 'ok' ? 'Copied' : state === 'failed' ? 'Could not copy' : ''}
+      <span className={state === 'failed' ? 'shrink-0 pr-2 text-xs text-muted-foreground' : 'sr-only'} role="status">
+        {state === 'ok' ? 'Copied' : state === 'failed' ? 'Select it to copy' : ''}
       </span>
     </>
   );

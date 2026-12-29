@@ -19,7 +19,7 @@ The change detail SHALL open on a Review tab when the change waits for review or
 - **THEN** the Review tab is selected and shows the command to archive it
 
 ### Requirement: Notifications
-The board SHALL offer browser notifications where the browser supports them in the current context, ask for permission only after a click, and notify when a change starts to need attention after the first load.
+The board SHALL offer browser notifications where the browser supports them in the current context, ask for permission only after a click, and notify when a change starts to need attention after the first successful load, while the page does not have focus. More than three at once SHALL be told in one notification.
 
 #### Scenario: Opened over plain http on a phone
 - **WHEN** the Notification API is not available

@@ -3,6 +3,8 @@ import type { AttentionKind, Change } from '../types';
 import { ATTENTION, attentionDetail } from '@/lib/board';
 
 const STORAGE_KEY = 'openspec-notify';
+/** More than this at once is told in one notification. */
+const MAX_SEPARATE = 3;
 
 export type NotifyState = 'off' | 'on' | 'blocked';
 
@@ -33,7 +35,7 @@ function stored(): boolean {
 
 interface Options {
   changes: Change[];
-  /** False until the first list has loaded: what waits then is the baseline, not news */
+  /** False until a list has loaded, and while loading fails: what waits at the first good load is the baseline, not news */
   ready: boolean;
   /** Where the change lives, for the notification text */
   whereOf: (change: Change) => string;
@@ -41,8 +43,8 @@ interface Options {
 }
 
 /**
- * Tells the person when a change starts to need them, while the board sits in
- * a background tab. Off until switched on; permission is asked on that click.
+ * Tells the person when a change starts to need them, while they look at
+ * another tab or window. Off until switched on; permission is asked on that click.
  */
 export function useNotifications({ changes, ready, whereOf, onOpen }: Options) {
   const available = notificationsAvailable();
@@ -62,9 +64,26 @@ export function useNotifications({ changes, ready, whereOf, onOpen }: Options) {
     const before = seen.current;
     seen.current = attentionKinds(changes);
     if (!before || state !== 'on' || !available) return;
-    for (const change of newlyWaiting(before, changes).slice(0, 3)) {
-      const meta = ATTENTION[change.attention!.kind];
-      try {
+    // Someone looking at the board sees the queue change: a notification is for when they look elsewhere.
+    if (document.hasFocus()) return;
+    const news = newlyWaiting(before, changes);
+    try {
+      // One each while they are few; one for all when many arrive together, so none is dropped.
+      if (news.length > MAX_SEPARATE) {
+        const names = news.map((c) => c.name);
+        const note = new Notification(`${news.length} changes need you`, {
+          body: `${names.slice(0, 4).join(', ')}${names.length > 4 ? ` and ${names.length - 4} more` : ''}`,
+          tag: 'openspec-ui-many',
+        });
+        note.onclick = () => {
+          window.focus();
+          note.close();
+        };
+        return;
+      }
+      for (const change of news) {
+        const meta = ATTENTION[change.attention!.kind];
+        // The same tag from two open tabs of the board replaces, instead of doubling.
         const note = new Notification(`${change.name}: ${meta.label.toLowerCase()}`, {
           body: `${attentionDetail(change)} · ${latest.current.whereOf(change)}`,
           tag: change.id,
@@ -74,11 +93,22 @@ export function useNotifications({ changes, ready, whereOf, onOpen }: Options) {
           latest.current.onOpen(change);
           note.close();
         };
-      } catch {
-        // Some browsers only allow notifications from a service worker: the queue still shows it.
       }
+    } catch {
+      // Some browsers only allow notifications from a service worker: the queue still shows it.
     }
   }, [changes, ready, state, available]);
+
+  // Turned on or off in another tab of the board: follow it.
+  useEffect(() => {
+    if (!available) return;
+    const follow = (event: StorageEvent) => {
+      if (event.key !== STORAGE_KEY) return;
+      setState(event.newValue === 'true' && Notification.permission === 'granted' ? 'on' : 'off');
+    };
+    window.addEventListener('storage', follow);
+    return () => window.removeEventListener('storage', follow);
+  }, [available]);
 
   const toggle = useCallback(async () => {
     if (!available) return;

@@ -239,13 +239,16 @@ export const NEEDS_YOU_META = {
   hint: 'What waits for a person, in every repo. Most urgent first.',
 };
 
+const text = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
+
 /** Changes that wait for a person: most urgent kind first, then the one that has waited longest. */
 export function attentionQueue(changes: Change[]): Change[] {
   const rank = (c: Change) => ATTENTION_ORDER.indexOf(c.attention!.kind);
   const since = (c: Change) => c.lastActivityAt ?? '~';
   return changes
     .filter((c) => c.attention && c.status !== 'archived')
-    .sort((a, b) => rank(a) - rank(b) || since(a).localeCompare(since(b)) || a.id.localeCompare(b.id));
+    // Plain text order, as the server sorts: locale rules would put "~" before the digits.
+    .sort((a, b) => rank(a) - rank(b) || text(since(a), since(b)) || text(a.id, b.id));
 }
 
 /** One line under the change name in the queue: the state in the reader's words, never more than the files say. */
@@ -266,6 +269,11 @@ export function attentionDetail(change: Change): string {
     default:
       return '';
   }
+}
+
+/** A name as one word for a shell: quoted when it holds anything a shell would read as more. */
+export function shellWord(name: string): string {
+  return /^[A-Za-z0-9._/-]+$/.test(name) ? name : `'${name.replace(/'/g, `'\\''`)}'`;
 }
 
 /** "now", "12 min", "3 h", "5 d": how long ago, short enough for a list. */

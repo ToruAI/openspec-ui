@@ -103,6 +103,8 @@ async function newPage(browser, viewport, extra = {}) {
     ...extra,
   });
   await context.addInitScript(() => {
+    // The page under test always has focus; `__away` plays the person looking at another window.
+    Document.prototype.hasFocus = () => window.__away !== true;
     // Headless Chrome shows no notifications: record what the page asks for instead.
     window.__notes = [];
     class FakeNotification {
@@ -262,20 +264,26 @@ try {
     await bell.click();
     await page.getByRole('button', { name: 'Notifications are on. Turn off' }).waitFor();
     assert.deepEqual(await page.evaluate(() => window.__notes), []);
+    // Looking at the board: the queue shows the change, nothing is sent.
+    check(tasksFile(workspace, 'mobile-app', 'biometric-login'));
+    await card(page, 'Complete', 'biometric-login').waitFor();
+    assert.deepEqual(await page.evaluate(() => window.__notes), []);
+    // Looking elsewhere.
+    await page.evaluate(() => { window.__away = true; });
     check(tasksFile(workspace, 'payments-api', 'webhook-retry-backoff'));
     await page.waitForFunction(() => window.__notes.length === 1);
     const [note] = await page.evaluate(() => window.__notes);
     assert.equal(note.title, 'webhook-retry-backoff: review');
     assert.equal(note.body, '11/11 checked, not verified · payments-api');
     await card(page, 'Complete', 'webhook-retry-backoff').waitFor();
-    assert.equal(await page.evaluate(() => window.__flights), 2);
+    assert.equal(await page.evaluate(() => window.__flights), 3);
   }, page);
 
   await it('the queue folds to a rail that keeps the count, and stays folded', async () => {
     await page.getByRole('button', { name: 'Hide what needs you' }).click();
-    await page.getByRole('button', { name: 'Show what needs you (6)' }).waitFor();
+    await page.getByRole('button', { name: 'Show what needs you (7)' }).waitFor();
     await page.reload({ waitUntil: 'domcontentloaded' });
-    await page.getByRole('button', { name: 'Show what needs you (6)' }).click();
+    await page.getByRole('button', { name: 'Show what needs you (7)' }).click();
     await queue(page).getByRole('listitem').first().waitFor();
     await shot(page, 'desktop-4-after');
   }, page);
@@ -298,9 +306,9 @@ try {
 
   await it('a phone opens on what needs you, fits the screen and has rows big enough to tap', async () => {
     const tab = phone.getByRole('tab', { selected: true });
-    assert.match(await tab.innerText(), /Needs you\s*5/);
+    assert.match(await tab.innerText(), /Needs you\s*6/);
     const rows = phone.getByRole('list', { name: 'Needs you' }).getByRole('listitem');
-    assert.equal(await rows.count(), 5);
+    assert.equal(await rows.count(), 6);
     for (const box of await rows.locator('button').evaluateAll((els) => els.map((el) => el.getBoundingClientRect().height))) {
       assert.ok(box >= 44, `row is ${box}px high`);
     }

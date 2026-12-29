@@ -2,7 +2,7 @@ import ReactMarkdown from 'react-markdown';
 import { ArrowRight, GitBranch, Loader2 } from 'lucide-react';
 import type { Change, ChangeDetail, SpecContent } from '../types';
 import { cn } from '@/lib/utils';
-import { ATTENTION, stageOf } from '@/lib/board';
+import { ATTENTION, shellWord, stageOf } from '@/lib/board';
 import { waitingSummary, changeArtifacts } from '@/lib/artifacts';
 import { deltaSummary, goalOf, specDeltas } from '@/lib/review';
 import type { DeltaOp } from '@/lib/review';
@@ -72,7 +72,7 @@ function Verdict({ change, branch }: { change: Change; branch?: string | null })
     note = 'Planning is not finished. Nothing waits for you here.';
   }
   const meta = kind ? ATTENTION[kind] : null;
-  const command = `openspec archive ${change.name}`;
+  const command = `openspec archive ${shellWord(change.name)}`;
   return (
     <div
       className={cn('rounded-lg border px-4 py-3', meta ? 'border-foreground/15 bg-muted/40' : 'border-border/70 bg-transparent')}
@@ -127,7 +127,7 @@ function Column({
           <button
             type="button"
             onClick={onOpen}
-            className="ml-auto inline-flex shrink-0 items-center gap-1 rounded text-xs text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            className="-my-2 -mr-2 ml-auto inline-flex min-h-9 shrink-0 items-center gap-1 rounded px-2 text-xs text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
             {openLabel}
             <ArrowRight className="h-3 w-3" aria-hidden />

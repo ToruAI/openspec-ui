@@ -30,7 +30,7 @@ In a software factory you define the problem and set up the evaluation, and agen
 - **Every repo and every worktree on one board.** Changes sit in OpenSpec's stages: Planning, Ready to apply, In progress, Complete, plus Archived. A change that an agent works on in a git worktree gets its own card with the branch name. Repo tiles count each repo's changes per stage, and one click filters the board.
 - **Live.** When an agent checks a task in `tasks.md`, the card travels to its new column within a second. No refresh, no polling.
 - **Review in one screen.** A finished change opens on its goal, what it does to the specs and its tasks, next to each other, with the command to archive it. The board says plainly that a checkmark is a mark in a file and not a passed test.
-- **Notifications.** Turn on the bell and the browser tells you when a change starts to need you.
+- **Notifications.** Turn on the bell and the browser tells you when a change starts to need you while you look elsewhere. Browsers allow this on localhost and https only, so not on a phone that opens the board over plain http.
 - **What to write next.** While a change is still being planned, its card shows the artifact chain (proposal, specs, design, tasks, or your own schema's), marks the next one, and says what the rest wait for.
 - **Ideas rail.** Jot down an idea from the board; it is saved as a Markdown note in `openspec/ideas/` for you or your agent to turn into a change later.
 
@@ -93,7 +93,7 @@ It takes port 3000, or the next free one. Starting it again for the same folders
 
 **On your phone.** The board listens on localhost only. Start it with `--host 0.0.0.0` and press the phone button in the header: it shows the address to open on a phone on the same network. Open it by that IP address; a name such as `my-pc.local` or a reverse proxy's needs `--allowed-host NAME`. Settings are read-only on the phone.
 
-**Worktrees.** For every repo it shows, the board also looks at that repo's linked git worktrees (the ones `git worktree add` creates, wherever they are on disk). A worktree adds a card only for a change whose files are newer and different there than in the main checkout, so twenty worktrees do not show every change twenty times. Worktrees made while the board runs appear within a few seconds.
+**Worktrees.** For every repo it shows, the board also looks at that repo's linked git worktrees (the ones `git worktree add` creates, wherever they are on disk). A worktree adds a card only for a change that has a newer, different file there than in the main checkout, so twenty worktrees do not show every change twenty times. File times decide what is newer, so a worktree freshly checked out on an old branch can show a stale card until it is updated. Worktrees made while the board runs appear within a few seconds.
 
 **A fixed list of repos.** Optional: put an `openspec-ui.json` in the folder you start from, or pass `--config`:
 

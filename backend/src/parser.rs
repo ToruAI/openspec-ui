@@ -437,16 +437,21 @@ pub fn scan_worktree_changes_with(
             let ours = changes_path.join(name);
             let theirs = main_changes.join(name);
             match main_root.as_ref().filter(|_| theirs.is_dir()) {
-                Some(main_root) => {
-                    attention::fingerprint(&ours, &scan.root) != attention::fingerprint(&theirs, main_root)
-                        && attention::last_modified(&ours, &scan.root) > attention::last_modified(&theirs, main_root)
-                }
+                Some(main_root) => attention::moved_on(&ours, &scan.root, &theirs, main_root),
                 // Already archived in the main checkout: this copy is the stale one.
-                None => !main_archived.iter().any(|a| a == name || a.ends_with(&format!("-{name}"))),
+                None => !main_archived.iter().any(|a| archived_name(a) == name),
             }
         })
         .filter_map(|name| scan_change(&changes_path.join(&name), &scan, source_id, false).map(|(c, _)| c))
         .collect()
+}
+
+/// `2026-08-12-add-login` is `add-login`, archived on that day.
+fn archived_name(folder: &str) -> &str {
+    let bytes = folder.as_bytes();
+    let dated = bytes.len() > 11
+        && bytes[..11].iter().enumerate().all(|(i, b)| if matches!(i, 4 | 7 | 10) { *b == b'-' } else { b.is_ascii_digit() });
+    if dated { &folder[11..] } else { folder }
 }
 
 /// A change that a worktree has taken up does not wait for someone to start it.
@@ -1059,7 +1064,10 @@ mod tests {
             planned(repo, "ahead", TASKS_0);
             planned(repo, "behind", TASKS_0);
             planned(repo, "archived-in-main", TASKS_2);
+            planned(repo, "both-edited", TASKS_0);
         }
+        // a change in main's archive whose name only ends like one in the worktree
+        main.write("changes/archive/2026-01-01-add-login/tasks.md", TASKS_2);
         std::fs::remove_dir_all(main.openspec().join("changes/archived-in-main")).unwrap();
         main.write("changes/archive/2026-02-02-archived-in-main/tasks.md", TASKS_2);
         // the agent in the worktree checked a task and started a change of its own
@@ -1067,8 +1075,12 @@ mod tests {
         set_mtime(&wt.openspec(), 600);
         wt.write("changes/ahead/tasks.md", TASKS_1);
         planned(&wt, "new-here", TASKS_0);
+        planned(&wt, "login", TASKS_0);
         // main moved on after the worktree was made
         main.write("changes/behind/tasks.md", TASKS_2);
+        // the agent checks a task, then someone rewords the proposal in main
+        wt.write("changes/both-edited/tasks.md", TASKS_1);
+        main.write("changes/both-edited/proposal.md", "## Why\nReworded later in the main checkout.\n");
 
         let listed = scan_worktree_changes_with(
             &wt.openspec(),
@@ -1081,8 +1093,16 @@ mod tests {
         names.sort_by_key(|(n, _)| *n);
         assert_eq!(
             names,
-            vec![("ahead", Some(&TaskStats { total: 2, done: 1 })), ("new-here", Some(&TaskStats { total: 2, done: 0 }))]
+            vec![
+                ("ahead", Some(&TaskStats { total: 2, done: 1 })),
+                ("both-edited", Some(&TaskStats { total: 2, done: 1 })),
+                ("login", Some(&TaskStats { total: 2, done: 0 })),
+                ("new-here", Some(&TaskStats { total: 2, done: 0 })),
+            ]
         );
+        assert_eq!(archived_name("2026-01-01-add-login"), "add-login");
+        assert_eq!(archived_name("add-login"), "add-login");
+        assert_eq!(archived_name("2026-1-1-add-login"), "2026-1-1-add-login");
         assert!(listed.iter().all(|c| c.source_id == "repo@agent-x" && c.id.starts_with("repo@agent-x/")));
     }
 

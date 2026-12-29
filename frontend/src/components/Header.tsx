@@ -42,7 +42,7 @@ const VIEWS: { value: View; label: string; Icon: typeof LayoutGrid }[] = [
 const NOTIFY = {
   off: { Icon: Bell, label: 'Notify me when a change needs me', menu: 'Notify me' },
   on: { Icon: BellRing, label: 'Notifications are on. Turn off', menu: 'Notifications on' },
-  blocked: { Icon: BellOff, label: 'Notifications are blocked in this browser. Allow them for this site, then click again', menu: 'Notifications blocked' },
+  blocked: { Icon: BellOff, label: 'Notifications are blocked in this browser. Allow them for this site, then click again', menu: 'Notifications blocked: allow them for this site in the browser, then tap again' },
 } as const;
 
 const focusRing = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-background';
@@ -342,7 +342,7 @@ export function Header({
                         icon={<notify.Icon className="h-4 w-4" />}
                         pressed={notifications.state === 'on'}
                       >
-                        <span title={notify.label}>{notify.menu}</span>
+                        <span className="text-left">{notify.menu}</span>
                       </MenuItem>
                     )}
                     <MenuItem onClick={closeThen(onOpenSettings)} icon={<Settings className="h-4 w-4" />}>

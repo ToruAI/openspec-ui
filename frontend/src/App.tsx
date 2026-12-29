@@ -142,7 +142,7 @@ function App() {
 
   const notifications = useNotifications({
     changes,
-    ready: loadedOnce,
+    ready: loadedOnce && !changesLoading && !changesError,
     whereOf: (change: Change) => {
       const branch = branchOf(sources, change.sourceId);
       return branch ? `${repoNameOf(change.sourceId)} (${branch})` : repoNameOf(change.sourceId);

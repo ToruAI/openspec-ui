@@ -149,7 +149,9 @@ async fn all_changes(state: &AppState) -> Vec<Change> {
             // A worktree is a copy of the repo: list only what differs there.
             Some(wt) => {
                 let changes = parser::scan_worktree_changes(&source.path, &source.id, &wt.main_path);
-                taken_up.extend(changes.iter().map(|c| (wt.of.clone(), c.name.clone())));
+                // Taken up means work: at least one task checked there.
+                let started = changes.iter().filter(|c| c.task_stats.as_ref().is_some_and(|t| t.done > 0));
+                taken_up.extend(started.map(|c| (wt.of.clone(), c.name.clone())));
                 changes
             }
             None => parser::scan_changes(&source.path, &source.id),
@@ -226,7 +228,7 @@ async fn get_spec_detail(
     let sources = state.get_sources().await;
     let source = sources
         .iter()
-        .find(|s| s.id == source_id && s.valid)
+        .find(|s| s.id == source_id && s.valid && s.worktree.is_none())
         .ok_or(StatusCode::NOT_FOUND)?;
 
     parser::get_spec_detail(&source.path, source_id, spec_name)
@@ -267,7 +269,7 @@ async fn create_idea(
     let source = if let Some(source_id) = &req.source_id {
         sources
             .iter()
-            .find(|s| s.id == *source_id && s.valid)
+            .find(|s| s.id == *source_id && s.valid && s.worktree.is_none())
             .ok_or_else(|| (
                 StatusCode::BAD_REQUEST,
                 Json(ErrorResponse {
@@ -278,7 +280,7 @@ async fn create_idea(
         // Default to first valid source if none specified
         sources
             .iter()
-            .find(|s| s.valid)
+            .find(|s| s.valid && s.worktree.is_none())
             .ok_or_else(|| (
                 StatusCode::INTERNAL_SERVER_ERROR,
                 Json(ErrorResponse {
@@ -323,7 +325,7 @@ async fn delete_idea(
     let sources = state.get_sources().await;
     let source = sources
         .iter()
-        .find(|s| s.id == source_id && s.valid)
+        .find(|s| s.id == source_id && s.valid && s.worktree.is_none())
         .ok_or_else(|| (
             StatusCode::NOT_FOUND,
             Json(ErrorResponse {
@@ -360,7 +362,7 @@ async fn update_idea(
     let sources = state.get_sources().await;
     let source = sources
         .iter()
-        .find(|s| s.id == source_id && s.valid)
+        .find(|s| s.id == source_id && s.valid && s.worktree.is_none())
         .ok_or_else(|| (
             StatusCode::NOT_FOUND,
             Json(ErrorResponse {
@@ -1051,6 +1053,23 @@ mod tests {
         assert!(list.changes[0].attention.is_none() && list.changes[1].attention.is_some());
         let detail = get_change_detail(State(state.clone()), Path("shop@agent-wishlist/add-wishlist".into())).await;
         assert_eq!(detail.unwrap().0.tasks.unwrap().stats.done, 2);
+
+        // A worktree is not a place to read specs from or write ideas to.
+        let wt_spec = get_spec_detail(State(state.clone()), Path("shop@agent-wishlist/auth".into())).await;
+        assert_eq!(wt_spec.err(), Some(StatusCode::NOT_FOUND));
+        assert!(get_spec_detail(State(state.clone()), Path("shop/auth".into())).await.is_ok());
+        let idea = |source: &str| CreateIdeaRequest { title: "T".into(), description: "D".into(), source_id: Some(source.into()) };
+        let refused = create_idea(State(state.clone()), Json(idea("shop@agent-wishlist"))).await;
+        assert_eq!(refused.err().map(|(code, _)| code), Some(StatusCode::BAD_REQUEST));
+        assert!(std::fs::read_dir(wt.join("openspec/ideas")).unwrap().next().is_none());
+
+        // A worktree that only rewords the plan has not taken the change up.
+        tasks(&main, "planned", "- [ ] 1.1 a\n");
+        tasks(&wt, "planned", "- [ ] 1.1 a\n- [ ] 1.2 more\n");
+        let Json(queue) = get_attention(State(state.clone())).await;
+        assert!(ids(&queue.items).contains(&"shop/planned".to_string()));
+        std::fs::remove_dir_all(main.join("openspec/changes/planned")).unwrap();
+        std::fs::remove_dir_all(wt.join("openspec/changes/planned")).unwrap();
 
         // Specs and ideas are listed once, for the main checkout.
         let Json(specs) = get_specs(State(state.clone())).await;

@@ -1,3 +1,4 @@
+import { useEffect, useRef } from 'react';
 import { ChevronLeft, GitBranch, Hand } from 'lucide-react';
 import type { Change } from '../types';
 import { Button } from '@/components/ui/button';
@@ -46,10 +47,10 @@ function Row({ change, repo, now, onClick }: RowProps) {
               </span>
             )}
           </span>
-          <span className="mt-0.5 block text-[11px] leading-snug text-muted-foreground">
+          <span className="mt-0.5 line-clamp-2 text-[11px] leading-snug text-muted-foreground">
             <span className={cn('font-medium', meta.color)}>{meta.label}</span>
             <span aria-hidden> · </span>
-            <span className="line-clamp-2 inline">{attentionDetail(change)}</span>
+            {attentionDetail(change)}
           </span>
           {repo && (
             <span className="mt-1 flex min-w-0 items-center gap-1.5 text-[11px] text-muted-foreground">
@@ -104,11 +105,23 @@ interface NeedsYouPanelProps extends NeedsYouListProps {
  */
 export function NeedsYouPanel({ open, onOpenChange, changes, ...list }: NeedsYouPanelProps) {
   const count = changes.length;
+  // Folding swaps one button for the other: keep the keyboard where it was.
+  const toggle = useRef<HTMLButtonElement>(null);
+  const moveFocus = useRef(false);
+  useEffect(() => {
+    if (moveFocus.current) toggle.current?.focus();
+    moveFocus.current = false;
+  }, [open]);
+  const set = (next: boolean) => {
+    moveFocus.current = true;
+    onOpenChange(next);
+  };
   if (!open) {
     return (
       <button
+        ref={toggle}
         type="button"
-        onClick={() => onOpenChange(true)}
+        onClick={() => set(true)}
         aria-expanded={false}
         aria-label={`Show what needs you (${count})`}
         title={NEEDS_YOU_META.hint}
@@ -135,10 +148,11 @@ export function NeedsYouPanel({ open, onOpenChange, changes, ...list }: NeedsYou
           {count}
         </span>
         <Button
+          ref={toggle}
           variant="ghost"
           size="icon"
           className="ml-auto h-7 w-7"
-          onClick={() => onOpenChange(false)}
+          onClick={() => set(false)}
           aria-label="Hide what needs you"
           aria-expanded
           title="Hide"
