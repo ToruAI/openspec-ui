@@ -4,6 +4,7 @@
 //! Change state follows OpenSpec 1.17 semantics (see `workflow`), checked
 //! against the real CLI by the conformance test (`conformance`).
 
+mod attention;
 mod contain;
 mod summary;
 mod tasks;
@@ -16,6 +17,7 @@ use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use walkdir::WalkDir;
 
+pub use attention::Attention;
 pub use workflow::default_global_data_dir;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -96,6 +98,11 @@ pub struct Change {
     pub error: Option<String>,
     /// Non-fatal problems OpenSpec would warn about.
     pub warnings: Vec<String>,
+    /// Newest modification time of a file in the change folder (RFC 3339,
+    /// UTC). Says nothing about work on code. `None` for archived changes.
+    pub last_activity_at: Option<String>,
+    /// Why the change waits for a person; `None` when it does not.
+    pub attention: Option<Attention>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -343,11 +350,16 @@ fn scan_change(
     };
 
     let summary::ChangeSummary { title, summary } = summary::summarize(change_path, root);
+    let status = compute_status(analysis.task_stats.as_ref(), is_archived);
+    let attention =
+        attention::attention_for(status, analysis.task_stats.as_ref(), &artifacts, &apply_requires, error.as_deref());
+    let last_activity_at =
+        if is_archived { None } else { attention::last_modified(change_path, root).map(attention::rfc3339) };
     let change = Change {
         id: format!("{}/{}", source_id, name),
         name,
         source_id: source_id.to_string(),
-        status: compute_status(analysis.task_stats.as_ref(), is_archived),
+        status,
         title,
         summary,
         has_proposal: root.file(&change_path.join("proposal.md")).is_some(),
@@ -361,6 +373,8 @@ fn scan_change(
         apply_requires,
         error,
         warnings: analysis.warnings,
+        last_activity_at,
+        attention,
     };
     Some((change, analysis.task_files))
 }
@@ -390,6 +404,61 @@ pub fn scan_changes_with(source_path: &Path, source_id: &str, options: &ScanOpti
         }
     }
 
+    changes
+}
+
+/// Active changes of a linked git worktree that are worth their own card:
+/// those whose files differ from the same change in the main checkout and are
+/// the newer copy, and those the main checkout does not have at all. A
+/// worktree is a full copy of the repo, so without this every change would
+/// appear once per worktree. Archived changes of a worktree are not listed.
+pub fn scan_worktree_changes(worktree_path: &Path, source_id: &str, main_path: &Path) -> Vec<Change> {
+    scan_worktree_changes_with(worktree_path, source_id, main_path, &ScanOptions::default())
+}
+
+pub fn scan_worktree_changes_with(
+    worktree_path: &Path,
+    source_id: &str,
+    main_path: &Path,
+    options: &ScanOptions,
+) -> Vec<Change> {
+    let Some(scan) = SourceScan::new(worktree_path, options) else {
+        return Vec::new();
+    };
+    let main_root = Root::new(main_path);
+    let main_changes = main_path.join("changes");
+    let main_archived = child_dirs(&main_changes.join("archive"));
+    let changes_path = worktree_path.join("changes");
+
+    child_dirs(&changes_path)
+        .into_iter()
+        .filter(|n| is_active_change_name(n))
+        .filter(|name| {
+            let ours = changes_path.join(name);
+            let theirs = main_changes.join(name);
+            match main_root.as_ref().filter(|_| theirs.is_dir()) {
+                Some(main_root) => {
+                    attention::fingerprint(&ours, &scan.root) != attention::fingerprint(&theirs, main_root)
+                        && attention::last_modified(&ours, &scan.root) > attention::last_modified(&theirs, main_root)
+                }
+                // Already archived in the main checkout: this copy is the stale one.
+                None => !main_archived.iter().any(|a| a == name || a.ends_with(&format!("-{name}"))),
+            }
+        })
+        .filter_map(|name| scan_change(&changes_path.join(&name), &scan, source_id, false).map(|(c, _)| c))
+        .collect()
+}
+
+/// Changes that wait for a person, most urgent kind first, then the one that
+/// has waited longest.
+pub fn attention_queue(mut changes: Vec<Change>) -> Vec<Change> {
+    changes.retain(|c| c.attention.is_some());
+    changes.sort_by(|a, b| {
+        let kind = |c: &Change| c.attention.as_ref().map(|a| a.kind);
+        // RFC 3339 in UTC sorts as text; a change without a time goes last.
+        let since = |c: &Change| c.last_activity_at.clone().unwrap_or_else(|| "~".to_string());
+        kind(a).cmp(&kind(b)).then_with(|| since(a).cmp(&since(b))).then_with(|| a.id.cmp(&b.id))
+    });
     changes
 }
 
@@ -854,6 +923,7 @@ pub fn update_idea(source_path: &Path, source_id: &str, id: &str, title: &str, d
 #[cfg(test)]
 mod tests {
     use super::*;
+    use attention::AttentionKind;
 
     /// A throwaway OpenSpec directory under the system temp dir.
     struct TempOpenSpec(PathBuf);
@@ -889,6 +959,124 @@ mod tests {
         fn drop(&mut self) {
             std::fs::remove_dir_all(&self.0).ok();
         }
+    }
+
+    const TASKS_0: &str = "## 1. Build\n- [ ] 1.1 a\n- [ ] 1.2 b\n";
+    const TASKS_1: &str = "## 1. Build\n- [x] 1.1 a\n- [ ] 1.2 b\n";
+    const TASKS_2: &str = "## 1. Build\n- [x] 1.1 a\n- [x] 1.2 b\n";
+
+    fn planned(repo: &TempOpenSpec, name: &str, tasks: &str) {
+        repo.write(&format!("changes/{name}/proposal.md"), "## Why\nBecause.\n");
+        repo.write(&format!("changes/{name}/specs/auth/spec.md"), "## ADDED Requirements\n");
+        repo.write(&format!("changes/{name}/design.md"), "# Design\n");
+        repo.write(&format!("changes/{name}/tasks.md"), tasks);
+    }
+
+    fn kind(change: &Change) -> Option<AttentionKind> {
+        change.attention.as_ref().map(|a| a.kind)
+    }
+
+    fn set_mtime(path: &Path, secs_ago: u64) {
+        let when = std::time::SystemTime::now() - std::time::Duration::from_secs(secs_ago);
+        for entry in WalkDir::new(path).into_iter().flatten().filter(|e| e.file_type().is_file()) {
+            std::fs::File::options().write(true).open(entry.path()).unwrap().set_modified(when).unwrap();
+        }
+    }
+
+    #[test]
+    fn attention_names_why_a_change_waits_for_a_person() {
+        let repo = TempOpenSpec::new("attention");
+        repo.write("changes/planning/proposal.md", "## Why\nBecause.\n");
+        planned(&repo, "ready", TASKS_0);
+        planned(&repo, "moving", TASKS_1);
+        planned(&repo, "finished", TASKS_2);
+        // tasks are being checked, but the design `apply` requires was never written
+        planned(&repo, "rushed", TASKS_1);
+        std::fs::remove_file(repo.openspec().join("changes/rushed/design.md")).unwrap();
+        repo.write("changes/rushed/specs/auth/spec.md", "## ADDED Requirements\n");
+        planned(&repo, "unplanned", TASKS_0);
+        std::fs::remove_file(repo.openspec().join("changes/unplanned/design.md")).unwrap();
+        repo.write("changes/broken/.openspec.yaml", "schema: no-such-schema\n");
+        repo.write("changes/archive/2026-01-01-old/tasks.md", TASKS_2);
+
+        assert_eq!(kind(&repo.change("planning")), None);
+        assert_eq!(kind(&repo.change("moving")), None);
+        assert_eq!(kind(&repo.change("ready")), Some(AttentionKind::Ready));
+        assert_eq!(kind(&repo.change("2026-01-01-old")), None);
+
+        let finished = repo.change("finished");
+        assert_eq!(kind(&finished), Some(AttentionKind::Review));
+        assert_eq!(finished.attention.unwrap().reason, "2/2 tasks checked, not verified. Review it, then archive");
+
+        // The default schema requires only tasks before apply, so a change
+        // without a design is not held back (attention.rs covers a schema that does).
+        assert_eq!(kind(&repo.change("rushed")), None);
+        assert_eq!(kind(&repo.change("unplanned")), Some(AttentionKind::Ready));
+
+        let broken = repo.change("broken");
+        assert_eq!(kind(&broken), Some(AttentionKind::Unreadable));
+        assert!(broken.attention.unwrap().reason.starts_with("OpenSpec cannot read it: "));
+
+        // The queue: unreadable first, then by kind, oldest first within a kind.
+        set_mtime(&repo.openspec().join("changes/finished"), 3600);
+        let queue: Vec<String> = attention_queue(repo.scan()).into_iter().map(|c| c.name).collect();
+        assert_eq!(queue.first().map(String::as_str), Some("broken"));
+        assert_eq!(queue, vec!["broken", "finished", "ready", "unplanned"]);
+        // within a kind, the one whose files changed longest ago comes first
+        set_mtime(&repo.openspec().join("changes/unplanned"), 7200);
+        let queue: Vec<String> = attention_queue(repo.scan()).into_iter().map(|c| c.name).collect();
+        assert_eq!(queue, vec!["broken", "finished", "unplanned", "ready"]);
+    }
+
+    #[test]
+    fn last_activity_is_the_newest_file_of_an_active_change() {
+        let repo = TempOpenSpec::new("activity");
+        planned(&repo, "a", TASKS_1);
+        set_mtime(&repo.openspec().join("changes/a"), 7200);
+        let old = repo.change("a").last_activity_at.expect("a time");
+        repo.write("changes/a/tasks.md", TASKS_2);
+        let new = repo.change("a").last_activity_at.expect("a time");
+        assert!(new > old, "{new} should be after {old}");
+        assert!(new.ends_with('Z') && new.len() == 20, "{new}");
+
+        repo.write("changes/archive/2026-01-01-old/tasks.md", TASKS_2);
+        assert_eq!(repo.change("2026-01-01-old").last_activity_at, None);
+    }
+
+    #[test]
+    fn a_worktree_lists_only_changes_it_has_moved_on() {
+        let main = TempOpenSpec::new("wt-main");
+        let wt = TempOpenSpec::new("wt-linked");
+        for repo in [&main, &wt] {
+            planned(repo, "same", TASKS_1);
+            planned(repo, "ahead", TASKS_0);
+            planned(repo, "behind", TASKS_0);
+            planned(repo, "archived-in-main", TASKS_2);
+        }
+        std::fs::remove_dir_all(main.openspec().join("changes/archived-in-main")).unwrap();
+        main.write("changes/archive/2026-02-02-archived-in-main/tasks.md", TASKS_2);
+        // the agent in the worktree checked a task and started a change of its own
+        set_mtime(&main.openspec(), 600);
+        set_mtime(&wt.openspec(), 600);
+        wt.write("changes/ahead/tasks.md", TASKS_1);
+        planned(&wt, "new-here", TASKS_0);
+        // main moved on after the worktree was made
+        main.write("changes/behind/tasks.md", TASKS_2);
+
+        let listed = scan_worktree_changes_with(
+            &wt.openspec(),
+            "repo@agent-x",
+            &main.openspec(),
+            &ScanOptions { global_data_dir: None },
+        );
+        let mut names: Vec<(&str, Option<&TaskStats>)> =
+            listed.iter().map(|c| (c.name.as_str(), c.task_stats.as_ref())).collect();
+        names.sort_by_key(|(n, _)| *n);
+        assert_eq!(
+            names,
+            vec![("ahead", Some(&TaskStats { total: 2, done: 1 })), ("new-here", Some(&TaskStats { total: 2, done: 0 }))]
+        );
+        assert!(listed.iter().all(|c| c.source_id == "repo@agent-x" && c.id.starts_with("repo@agent-x/")));
     }
 
     fn statuses(change: &Change) -> Vec<(String, ArtifactStatus)> {
