@@ -6,6 +6,8 @@ The version number lives in `VERSION` and is stamped on `main` at merge — pull
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-29
+
 ### Added
 - **What waits for a person, in the API.** Every change now carries `attention` (`unreadable`, `missing_artifacts`, `review` or `ready`, with a one-line reason) and `lastActivityAt`, the newest file change in its folder. `GET /api/attention` lists the changes that wait, most urgent first. "Review" means every task is checked: the board does not know whether tests passed.
 - **Linked git worktrees.** Agents working in parallel on one repo usually get a worktree each. The board now finds the worktrees of every repo it shows (from the repo's `.git/worktrees/`, wherever they are on disk, without running git) and lists the changes that have a newer, different file there than in the main checkout. A folder counts as a worktree only when its `.git` file points back at the repo, as for git itself, and specs and idea notes are read and written in the main checkout only. `GET /api/sources` marks them with `worktree: {of, branch}`. Worktrees created while the board runs appear within a few seconds. `--no-worktrees` (or `OPENSPEC_UI_NO_WORKTREES=1`) turns this off.
