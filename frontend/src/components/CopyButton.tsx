@@ -28,7 +28,7 @@ export function CopyButton({ text, label, className }: { text: string; label: st
         aria-label={label}
         title={label}
         className={cn(
-          'relative inline-grid h-9 w-9 shrink-0 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground',
+          'relative inline-grid h-11 w-11 shrink-0 sm:h-9 sm:w-9 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground',
           'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
           className
         )}

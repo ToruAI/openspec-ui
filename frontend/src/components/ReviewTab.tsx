@@ -85,14 +85,14 @@ function Verdict({ change, branch }: { change: Change; branch?: string | null })
         {branch && (
           <span className="flex items-center gap-1 text-xs text-muted-foreground" title={`In a git worktree on branch ${branch}`}>
             <GitBranch className="h-3.5 w-3.5" aria-hidden />
-            <span className="font-mono">{branch}</span>
+            <span translate="no" className="font-mono">{branch}</span>
           </span>
         )}
       </div>
       {note && <p className="mt-1 max-w-3xl text-[13px] leading-relaxed text-muted-foreground">{note}</p>}
       {kind === 'review' && (
         <div className="mt-2 flex max-w-xl items-center gap-1 rounded-md bg-background pl-3 ring-1 ring-border">
-          <code className="min-w-0 flex-1 select-all overflow-x-auto whitespace-nowrap py-2 font-mono text-[13px]">{command}</code>
+          <code translate="no" className="min-w-0 flex-1 select-all overflow-x-auto whitespace-nowrap py-2 font-mono text-[13px]">{command}</code>
           <CopyButton text={command} label="Copy the archive command" />
         </div>
       )}
@@ -127,7 +127,7 @@ function Column({
           <button
             type="button"
             onClick={onOpen}
-            className="-my-2 -mr-2 ml-auto inline-flex min-h-9 shrink-0 items-center gap-1 rounded px-2 text-xs text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            className="-my-2 -mr-2 ml-auto inline-flex min-h-11 shrink-0 lg:min-h-9 items-center gap-1 rounded px-2 text-xs text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
             {openLabel}
             <ArrowRight className="h-3 w-3" aria-hidden />
@@ -160,8 +160,8 @@ export function ReviewTab({ change, detail, loading, files, branch, onOpen, has 
     <div className="space-y-5">
       <Verdict change={change} branch={branch} />
       {waiting ? (
-        <div className="flex items-center justify-center gap-2 py-12 text-sm text-muted-foreground">
-          <Loader2 className="h-5 w-5 animate-spin" aria-hidden />
+        <div role="status" className="flex items-center justify-center gap-2 py-12 text-sm text-muted-foreground">
+          <Loader2 className="h-5 w-5 animate-spin motion-reduce:animate-none" aria-hidden />
           Loading…
         </div>
       ) : (

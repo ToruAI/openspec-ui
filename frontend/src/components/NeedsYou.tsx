@@ -38,7 +38,7 @@ function Row({ change, repo, now, onClick }: RowProps) {
         <meta.Icon className={cn('mt-0.5 h-3.5 w-3.5 shrink-0', meta.color)} aria-hidden />
         <span className="min-w-0 flex-1">
           <span className="flex items-baseline gap-2">
-            <span className="min-w-0 flex-1 break-words text-[13px] font-semibold leading-snug text-foreground">
+            <span translate="no" className="min-w-0 flex-1 break-words text-[13px] font-semibold leading-snug text-foreground">
               {change.name}
             </span>
             {since && (
@@ -59,7 +59,7 @@ function Row({ change, repo, now, onClick }: RowProps) {
               {repo.branch && (
                 <span className="flex min-w-0 items-center gap-0.5" title={`Worktree on branch ${repo.branch}`}>
                   <GitBranch className="h-3 w-3 shrink-0" aria-hidden />
-                  <span className="truncate font-mono text-[10.5px]">{repo.branch}</span>
+                  <span translate="no" className="truncate font-mono text-[10.5px]">{repo.branch}</span>
                 </span>
               )}
             </span>
@@ -157,7 +157,7 @@ export function NeedsYouPanel({ open, onOpenChange, changes, ...list }: NeedsYou
           aria-expanded
           title="Hide"
         >
-          <ChevronLeft className="h-4 w-4" />
+          <ChevronLeft className="h-4 w-4" aria-hidden />
         </Button>
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto pb-4 pr-1 pt-1">
