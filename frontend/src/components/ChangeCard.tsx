@@ -1,4 +1,4 @@
-import { AlertTriangle } from 'lucide-react';
+import { AlertTriangle, GitBranch } from 'lucide-react';
 import type { Change } from '../types';
 import { cn } from '@/lib/utils';
 import { changeArtifacts, waitingSummary } from '@/lib/artifacts';
@@ -10,6 +10,8 @@ interface ChangeCardProps {
   onClick: () => void;
   /** Repo label, shown when the board mixes repos */
   repo?: { name: string; color: string } | null;
+  /** Branch, when the change comes from a linked git worktree */
+  branch?: string | null;
 }
 
 function TaskBar({ done, total }: { done: number; total: number }) {
@@ -37,7 +39,7 @@ function TaskBar({ done, total }: { done: number; total: number }) {
   );
 }
 
-export function ChangeCard({ change, onClick, repo }: ChangeCardProps) {
+export function ChangeCard({ change, onClick, repo, branch }: ChangeCardProps) {
   const stage = stageOf(change);
   const artifacts = changeArtifacts(change);
   const stats = change.taskStats;
@@ -60,11 +62,22 @@ export function ChangeCard({ change, onClick, repo }: ChangeCardProps) {
         stage === 'archived' && 'bg-card/60'
       )}
       data-stage={stage}
+      data-card-id={change.id}
     >
-      {repo && (
-        <div className="mb-1 flex items-center gap-1.5 text-[11px] text-muted-foreground">
-          <span className={cn('h-1.5 w-1.5 rounded-full shrink-0', repo.color)} aria-hidden />
-          <span className="truncate">{repo.name}</span>
+      {(repo || branch) && (
+        <div className="mb-1 flex min-w-0 items-center gap-1.5 text-[11px] text-muted-foreground">
+          {repo && <span className={cn('h-1.5 w-1.5 rounded-full shrink-0', repo.color)} aria-hidden />}
+          {repo && <span className="max-w-[55%] shrink-0 truncate">{repo.name}</span>}
+          {branch && (
+            <span
+              className="flex min-w-0 items-center gap-0.5 rounded bg-muted px-1 py-px text-foreground/80"
+              title={`In a git worktree on branch ${branch}`}
+            >
+              <GitBranch className="h-3 w-3 shrink-0" aria-hidden />
+              <span className="sr-only">worktree on branch </span>
+              <span className="truncate font-mono text-[10.5px]">{branch}</span>
+            </span>
+          )}
         </div>
       )}
       <h3 className="text-[13px] font-semibold leading-snug text-foreground break-words">

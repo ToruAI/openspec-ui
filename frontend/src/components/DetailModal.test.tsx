@@ -56,7 +56,7 @@ describe('DetailModal', () => {
   it('shows one tab per artifact in chain order, written or not, and the schema', () => {
     render(<DetailModal change={change} onClose={vi.fn()} />);
     const tabs = screen.getAllByRole('tab').map((t) => t.textContent);
-    expect(tabs).toEqual(['Research', 'Proposalnext', 'Tasks']);
+    expect(tabs).toEqual(['Review', 'Research', 'Proposalnext', 'Tasks']);
     expect(screen.getByText('research-first')).toBeInTheDocument();
   });
 
@@ -97,7 +97,7 @@ describe('DetailModal', () => {
         onClose={vi.fn()}
       />
     );
-    expect(screen.getAllByRole('tab').map((t) => t.textContent)).toEqual(['Design']);
+    expect(screen.getAllByRole('tab').map((t) => t.textContent)).toEqual(['Review', 'Design']);
     expect(screen.getByText('API')).toBeInTheDocument();
   });
 
@@ -112,5 +112,58 @@ describe('DetailModal', () => {
   it('shows the error instead of the chain when OpenSpec cannot read the change', () => {
     render(<DetailModal change={{ ...change, artifacts: [], error: 'Invalid .openspec.yaml: schema is required' }} onClose={vi.fn()} />);
     expect(screen.getByRole('alert')).toHaveTextContent('schema is required');
+  });
+
+  describe('review', () => {
+    const finished: Change = {
+      ...change,
+      name: 'add-refunds',
+      status: 'done',
+      schema: 'spec-driven',
+      taskStats: { done: 2, total: 2 },
+      artifacts: ['proposal', 'specs', 'tasks'].map((id) => ({ id, outputPath: `${id}.md`, status: 'done' as const, requires: [], missingDeps: [] })),
+      isPlanningComplete: true,
+      attention: { kind: 'review', reason: '2/2 tasks checked, not verified. Review it, then archive' },
+    };
+    const written = () => {
+      detail.documents = [
+        { artifactId: 'proposal', files: [{ path: 'proposal.md', content: '## Why\nRefunds are all-or-nothing.\n\n## What Changes\n- Partial refunds\n\n## Impact\nBilling' }] },
+        {
+          artifactId: 'specs',
+          files: [{ path: 'specs/billing/spec.md', content: '## ADDED Requirements\n### Requirement: Partial refund\n#### Scenario: Half\n- **WHEN** x\n## REMOVED Requirements\n### Requirement: Full refund only\n' }],
+        },
+        { artifactId: 'tasks', files: [{ path: 'tasks.md', content: '- [x] 1.1 api\n- [x] 1.2 ui' }] },
+      ];
+    };
+
+    it('opens a finished change on the review: goal, spec changes and tasks, and what the checkmarks do not say', () => {
+      written();
+      render(<DetailModal change={finished} branch="agent/refunds" onClose={vi.fn()} />);
+      expect(screen.getByRole('tab', { selected: true })).toHaveTextContent('Review');
+      expect(screen.getByTestId('review-verdict')).toHaveTextContent('2/2 tasks checked, not verified');
+      expect(screen.getByTestId('review-verdict')).toHaveTextContent('does not know whether tests passed');
+      expect(screen.getByText('openspec archive add-refunds')).toBeInTheDocument();
+      expect(screen.getByRole('region', { name: 'Goal' })).toHaveTextContent('Refunds are all-or-nothing.');
+      expect(screen.getByRole('region', { name: 'Goal' })).not.toHaveTextContent('Billing');
+      const specs = screen.getByRole('region', { name: 'Spec changes' });
+      expect(specs).toHaveTextContent('1 added, 1 removed');
+      expect(specs).toHaveTextContent('Added: Partial refund1 scenario');
+      expect(specs).toHaveTextContent('Removed: Full refund only');
+      expect(screen.getByRole('region', { name: 'Tasks' })).toHaveTextContent('2/2 checked');
+      expect(screen.getAllByText('agent/refunds').length).toBeGreaterThan(0);
+    });
+
+    it('opens a change that is under way on its first document, with the review one click away', () => {
+      written();
+      render(<DetailModal change={{ ...finished, status: 'in_progress', taskStats: { done: 1, total: 2 }, attention: null }} onClose={vi.fn()} />);
+      expect(screen.getByRole('tab', { selected: true })).toHaveTextContent('Proposal');
+      expect(screen.queryByText('openspec archive add-refunds')).not.toBeInTheDocument();
+    });
+
+    it('has no review for an archived change', () => {
+      written();
+      render(<DetailModal change={{ ...finished, name: '2026-08-12-add-refunds', status: 'archived', attention: null }} onClose={vi.fn()} />);
+      expect(screen.queryByRole('tab', { name: 'Review' })).not.toBeInTheDocument();
+    });
   });
 });

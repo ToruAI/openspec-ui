@@ -16,6 +16,16 @@ export interface Source {
   valid: boolean;
   /** Absent for invalid sources and older backends */
   planning?: PlanningRoot | null;
+  /** Set for a linked git worktree: the source it is a checkout of, and its branch */
+  worktree?: { of: string; branch: string } | null;
+}
+
+export type AttentionKind = 'unreadable' | 'missing_artifacts' | 'review' | 'ready';
+
+/** Why a change waits for a person. Derived by the server from the files; nothing is stored. */
+export interface Attention {
+  kind: AttentionKind;
+  reason: string;
 }
 
 export interface TaskStats {
@@ -65,6 +75,10 @@ export interface Change {
   error: string | null;
   /** Non-fatal problems OpenSpec would warn about */
   warnings: string[];
+  /** Newest file change in the change folder, RFC 3339 (absent from older backends, null when archived) */
+  lastActivityAt?: string | null;
+  /** Why it waits for a person; null when it does not (absent from older backends) */
+  attention?: Attention | null;
 }
 
 export interface SpecContent {

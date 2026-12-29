@@ -1,5 +1,5 @@
-import { Archive, CircleCheck, CircleDashed, Circle, Contrast, Lightbulb } from 'lucide-react';
-import type { Change, Source } from '../types';
+import { Archive, CircleAlert, CircleCheck, CircleDashed, Circle, Contrast, Eye, FileWarning, Lightbulb, Play } from 'lucide-react';
+import type { AttentionKind, Change, Source } from '../types';
 
 /**
  * Where a change sits on the board. Mirrors `openspec list` (no-tasks /
@@ -121,8 +121,24 @@ const REPO_COLORS = [
   'bg-yellow-500',
 ];
 
+/** Sources that are repos of their own. A linked git worktree is a checkout of one of them. */
+export function repoSources(sources: Source[]): Source[] {
+  return sources.filter((s) => !s.worktree);
+}
+
+/** The repo a source belongs to: itself, or the repo a worktree was made from. */
+export function repoIdOf(sources: Source[], sourceId: string): string {
+  return sources.find((s) => s.id === sourceId)?.worktree?.of ?? sourceId;
+}
+
+/** Branch of a worktree source; null for a main checkout. */
+export function branchOf(sources: Source[], sourceId: string): string | null {
+  return sources.find((s) => s.id === sourceId)?.worktree?.branch ?? null;
+}
+
+/** Colours go by repo, so a worktree's cards share their repo's colour. */
 export function repoColor(sources: Source[], sourceId: string): string {
-  const index = sources.findIndex((s) => s.id === sourceId);
+  const index = repoSources(sources).findIndex((s) => s.id === repoIdOf(sources, sourceId));
   return REPO_COLORS[(index < 0 ? 0 : index) % REPO_COLORS.length];
 }
 
@@ -183,17 +199,85 @@ function sourceProblem(source: Source): string | null {
 
 /** One summary per source, in source order, plus the workspace total. */
 export function repoSummaries(sources: Source[], changes: Change[]): { total: RepoSummary; repos: RepoSummary[] } {
-  const repos = sources.map((source) => ({
+  // A worktree's changes count under the repo it is a checkout of.
+  const repos = repoSources(sources).map((source) => ({
     ...summarize(
       source.id,
       source.name,
       source.path,
-      changes.filter((c) => c.sourceId === source.id)
+      changes.filter((c) => repoIdOf(sources, c.sourceId) === source.id)
     ),
     problem: sourceProblem(source),
   }));
   const total = summarize('', 'All repos', '', changes);
   return { total, repos };
+}
+
+// ---------------------------------------------------------------------------
+// What waits for a person
+// ---------------------------------------------------------------------------
+
+export interface AttentionMeta {
+  /** Short name of the state, as shown in the queue */
+  label: string;
+  Icon: typeof Circle;
+  color: string;
+}
+
+/** In the order someone should look: the server sorts the same way. */
+export const ATTENTION_ORDER: AttentionKind[] = ['unreadable', 'missing_artifacts', 'review', 'ready'];
+
+export const ATTENTION: Record<AttentionKind, AttentionMeta> = {
+  unreadable: { label: "Can't be read", Icon: CircleAlert, color: 'text-red-600 dark:text-red-400' },
+  missing_artifacts: { label: 'Started too early', Icon: FileWarning, color: 'text-amber-600 dark:text-amber-400' },
+  review: { label: 'Review', Icon: Eye, color: 'text-emerald-600 dark:text-emerald-400' },
+  ready: { label: 'Ready to start', Icon: Play, color: 'text-sky-600 dark:text-sky-400' },
+};
+
+export const NEEDS_YOU_META = {
+  label: 'Needs you',
+  hint: 'What waits for a person, in every repo. Most urgent first.',
+};
+
+/** Changes that wait for a person: most urgent kind first, then the one that has waited longest. */
+export function attentionQueue(changes: Change[]): Change[] {
+  const rank = (c: Change) => ATTENTION_ORDER.indexOf(c.attention!.kind);
+  const since = (c: Change) => c.lastActivityAt ?? '~';
+  return changes
+    .filter((c) => c.attention && c.status !== 'archived')
+    .sort((a, b) => rank(a) - rank(b) || since(a).localeCompare(since(b)) || a.id.localeCompare(b.id));
+}
+
+/** One line under the change name in the queue: the state in the reader's words, never more than the files say. */
+export function attentionDetail(change: Change): string {
+  const stats = change.taskStats;
+  const count = stats ? `${stats.done}/${stats.total}` : '';
+  switch (change.attention?.kind) {
+    case 'review':
+      return `${count} checked, not verified`;
+    case 'ready':
+      return `${count} tasks, none started`;
+    case 'missing_artifacts': {
+      const missing = missingForApply(change);
+      return missing.length > 0 ? `${count} checked, no ${missing.join(' or ')}` : change.attention.reason;
+    }
+    case 'unreadable':
+      return change.error ?? change.attention.reason;
+    default:
+      return '';
+  }
+}
+
+/** "now", "12 min", "3 h", "5 d": how long ago, short enough for a list. */
+export function ago(iso: string | null | undefined, now: number = Date.now()): string | null {
+  if (!iso) return null;
+  const then = Date.parse(iso);
+  if (Number.isNaN(then)) return null;
+  const minutes = Math.max(0, Math.floor((now - then) / 60000));
+  if (minutes < 1) return 'now';
+  if (minutes < 60) return `${minutes} min`;
+  if (minutes < 60 * 24) return `${Math.floor(minutes / 60)} h`;
+  return `${Math.floor(minutes / (60 * 24))} d`;
 }
 
 // ---------------------------------------------------------------------------
@@ -230,7 +314,10 @@ export function sortChanges(changes: Change[], sortBy: SortOption): Change[] {
  * The column a phone opens on: where work is moving, else what is being
  * planned, else whatever has something in it.
  */
-export function defaultMobileStage(counts: Partial<Record<Stage | 'ideas', number>>): Stage | 'ideas' {
-  const order: (Stage | 'ideas')[] = ['in_progress', 'planning', 'ready', 'complete', 'ideas', 'archived'];
+export type MobileTab = Stage | 'ideas' | 'needs';
+
+export function defaultMobileStage(counts: Partial<Record<MobileTab, number>>): MobileTab {
+  // What waits for the person holding the phone comes before what is moving.
+  const order: MobileTab[] = ['needs', 'in_progress', 'planning', 'ready', 'complete', 'ideas', 'archived'];
   return order.find((stage) => (counts[stage] ?? 0) > 0) ?? 'in_progress';
 }
