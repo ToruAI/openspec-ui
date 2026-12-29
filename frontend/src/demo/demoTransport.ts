@@ -6,8 +6,9 @@
  *   script recorded works without code here.
  * - Ideas: created, edited and deleted in memory for the session (gone on reload).
  * - Everything else that writes (sources/config) is refused with an explanation.
- * - Timestamps: shifted at load time so the freshest one is about a day old, so
- *   "3d ago" labels never go stale however long ago the snapshot was taken.
+ * - Timestamps: shifted at load time so the freshest one (a change an agent just
+ *   touched) is a few minutes old, so "12 min" and "3d ago" labels never go stale
+ *   however long ago the snapshot was taken.
  */
 
 interface Snapshot {
@@ -26,7 +27,8 @@ interface IdeaRecord {
 }
 
 const API_PREFIX = '/api';
-const FRESHEST_AGE_MS = 24 * 60 * 60 * 1000;
+// Matches FRESHEST_MINUTES in scripts/lib/demo-workspace.mjs.
+const FRESHEST_AGE_MS = 4 * 60 * 1000;
 const ISO_TIMESTAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$/;
 
 export const DEMO_READ_ONLY_MESSAGE =

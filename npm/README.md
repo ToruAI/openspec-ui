@@ -2,7 +2,7 @@
 
 The npm launcher for [OpenSpec UI](https://github.com/ToruAI/openspec-ui). The installed command is still `openspec-ui`.
 
-Read-only kanban dashboard for [OpenSpec](https://github.com/Fission-AI/OpenSpec) changes and specs.
+The board for your software factory: a live, read-only board over the [OpenSpec](https://github.com/Fission-AI/OpenSpec) changes in every repo and git worktree your agents work in, with a queue of what needs you. It runs no agents.
 
     npx openspec-web
 

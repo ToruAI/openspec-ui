@@ -10,9 +10,10 @@
 // live-update.gif. Re-run after UI changes and after the version is stamped (the header
 // shows the binary's version).
 //
-// Stable output: the browser clock is pinned to one day after the newest idea in demo/,
-// the same rule the static live demo uses, so "1d ago" never drifts. The server runs on a
-// temporary copy of demo/ because the animation edits a tasks.md file.
+// Stable output: the server runs on a temporary copy of demo/ made by
+// scripts/lib/demo-workspace.mjs (two git worktrees, fixed file times), and the browser
+// clock is pinned to the time that copy is written for, so "12 min" and "1d ago" never
+// drift. Needs git.
 
 import { spawn, execFileSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -21,6 +22,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright-core';
+import { prepareDemoWorkspace } from './lib/demo-workspace.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -44,7 +46,8 @@ if (!backend) {
 
 const DESKTOP = { width: 1440, height: 900 };
 const PHONE = { width: 390, height: 844 };
-const DETAIL_CHANGE = 'add-saved-addresses';
+// The change whose review is shown: an agent finished it in this worktree.
+const REVIEW_BRANCH = 'agent/category-pages';
 // What the animation checks off, in order: a "Ready to apply" change starts (moves to
 // In progress), then an almost finished one completes (moves to Complete).
 const LIVE_STEPS = [
@@ -82,12 +85,6 @@ async function startServer(workspace) {
   }
   child.kill();
   throw new Error('backend did not start within 10s');
-}
-
-async function pinnedNow(base) {
-  const { ideas } = await (await fetch(`${base}/api/ideas`)).json();
-  const newest = Math.max(...ideas.map((i) => Date.parse(i.createdAt)));
-  return new Date(newest + 26 * 3600 * 1000);
 }
 
 async function newPage(browser, { viewport, scale, theme, now }) {
@@ -129,16 +126,12 @@ async function shot(page, name, options = {}) {
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'openspec-ui-shots-'));
 const workspace = path.join(tmp, 'fernhill');
-fs.cpSync(path.join(root, 'demo'), workspace, {
-  recursive: true,
-  filter: (src) => !/[/\\](\.cache|src|node_modules)$/.test(src) && !src.endsWith('generate.mjs'),
-});
+const now = prepareDemoWorkspace(root, workspace);
 fs.mkdirSync(outDir, { recursive: true });
 
 const { base, child } = await startServer(workspace);
 const browser = await chromium.launch({ channel: 'chrome' });
 try {
-  const now = await pinnedNow(base);
   console.log(`server ${base}, clock pinned to ${now.toISOString()}`);
 
   for (const theme of ['light', 'dark']) {
@@ -159,10 +152,10 @@ try {
   if (want('change-detail')) {
     const page = await newPage(browser, { viewport: DESKTOP, scale: 2, theme: 'light', now });
     await openBoard(page, base);
-    await page.getByText(DETAIL_CHANGE, { exact: true }).first().click();
+    await page.getByRole('region', { name: 'Needs you' }).getByRole('listitem').filter({ hasText: REVIEW_BRANCH }).getByRole('button').click();
     const dialog = page.getByRole('dialog');
-    await dialog.waitFor();
-    await dialog.getByRole('tab', { name: /tasks/i }).click();
+    await dialog.getByRole('tab', { name: 'Review', selected: true }).waitFor();
+    await dialog.getByRole('region', { name: 'Tasks', exact: true }).waitFor();
     await page.waitForTimeout(400);
     await shot(page, 'change-detail');
     await page.context().close();
@@ -203,7 +196,7 @@ async function liveUpdate(browser, base, now) {
     const text = fs.readFileSync(file, 'utf8');
     fs.writeFileSync(file, text.replace(`- [ ] ${step.task}`, `- [x] ${step.task}`));
     await page.getByText(expectText, { exact: true }).first().waitFor({ timeout: 10000 });
-    await page.waitForTimeout(300);
+    await page.waitForTimeout(900); // the card has arrived in its new column
   };
 
   await frame(2.0);

@@ -36,3 +36,10 @@ The server SHALL show linked git worktrees of each source repo as sources with `
 #### Scenario: A worktree created while the server runs
 - **WHEN** a linked worktree with a differing change is added after startup
 - **THEN** it appears in `GET /api/sources` without a restart and clients receive an update event
+
+### Requirement: A change taken up in a worktree does not wait for a start
+When a linked worktree lists a change, the main checkout's copy of that change SHALL NOT carry the `ready` attention, because the work has started elsewhere.
+
+#### Scenario: An agent starts a planned change in its worktree
+- **WHEN** a change is planned in the main checkout and a worktree has checked its first task
+- **THEN** the main checkout's copy has no attention and the worktree's copy is listed as in progress

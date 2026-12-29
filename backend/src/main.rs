@@ -142,12 +142,25 @@ async fn get_sources(State(state): State<AppState>) -> Json<SourcesResponse> {
 
 async fn all_changes(state: &AppState) -> Vec<Change> {
     let mut all_changes = Vec::new();
+    // (repo id, change name) of changes that a worktree has moved on.
+    let mut taken_up = Vec::new();
     for source in state.get_sources().await.iter().filter(|s| s.valid) {
         all_changes.extend(match &source.worktree {
             // A worktree is a copy of the repo: list only what differs there.
-            Some(wt) => parser::scan_worktree_changes(&source.path, &source.id, &wt.main_path),
+            Some(wt) => {
+                let changes = parser::scan_worktree_changes(&source.path, &source.id, &wt.main_path);
+                taken_up.extend(changes.iter().map(|c| (wt.of.clone(), c.name.clone())));
+                changes
+            }
             None => parser::scan_changes(&source.path, &source.id),
         });
+    }
+    // The main checkout's copy still says "planned, not started", but someone
+    // is working on it in a worktree: it does not wait for a start any more.
+    for change in &mut all_changes {
+        if taken_up.iter().any(|(repo, name)| *repo == change.source_id && *name == change.name) {
+            parser::started_elsewhere(change);
+        }
     }
     all_changes
 }
@@ -1033,7 +1046,9 @@ mod tests {
         let Json(list) = get_changes(State(state.clone())).await;
         assert_eq!(ids(&list.changes), vec!["shop/add-wishlist", "shop/untouched", "shop@agent-wishlist/add-wishlist"]);
         let Json(queue) = get_attention(State(state.clone())).await;
-        assert_eq!(ids(&queue.items), vec!["shop/untouched", "shop@agent-wishlist/add-wishlist", "shop/add-wishlist"]);
+        // The main copy of add-wishlist no longer waits for a start: the worktree took it up.
+        assert_eq!(ids(&queue.items), vec!["shop/untouched", "shop@agent-wishlist/add-wishlist"]);
+        assert!(list.changes[0].attention.is_none() && list.changes[1].attention.is_some());
         let detail = get_change_detail(State(state.clone()), Path("shop@agent-wishlist/add-wishlist".into())).await;
         assert_eq!(detail.unwrap().0.tasks.unwrap().stats.done, 2);
 

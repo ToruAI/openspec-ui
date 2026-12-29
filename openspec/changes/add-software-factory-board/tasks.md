@@ -16,4 +16,4 @@
 ## 3. Proof
 - [x] 3.1 Unit tests (Rust, vitest)
 - [x] 3.2 End-to-end test in a browser at desktop and phone width
-- [ ] 3.3 Docs, agent skill, changelog, screenshots, live demo
+- [x] 3.3 Docs, agent skill, changelog, screenshots, live demo

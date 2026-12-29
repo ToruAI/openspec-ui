@@ -14,9 +14,11 @@ The version number lives in `VERSION` and is stamped on `main` at merge — pull
 - **Notifications.** A bell in the header turns on browser notifications for the moment a change starts to need you. Browsers only allow this on localhost and https, so the bell is not shown on a phone over plain http.
 - **Cards move.** When an agent checks a task and the change moves on, its card travels to the new column instead of jumping. Not with reduced motion.
 - **Worktree cards.** A change that an agent works on in a worktree gets its own card with the branch name, counted under its repo.
+- A change that an agent has taken up in a worktree no longer waits in the queue as "ready to start" in the main checkout.
 - `npm run e2e`: an end-to-end test of the board in Chrome, at desktop and phone width, on a copy of the demo.
 
 ### Changed
+- **Described for software factories.** The README, package descriptions, the agent skill and the texts in the app now say what the board is for: the place where a person sees what the agents' work needs from them. It still runs no agents and changes no specs. The README screenshots and the live demo show the queue, two worktrees and the review.
 - **The npm package is named `openspec-web`** (`npx openspec-web`). npm refused `openspec-ui` as too similar to an existing package, so 0.3.0 never reached npm under that name; the command it installs, the binary and everything else are still `openspec-ui`.
 
 ## [0.3.0] - 2026-11-11

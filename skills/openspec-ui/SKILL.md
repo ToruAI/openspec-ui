@@ -1,11 +1,11 @@
 ---
 name: openspec-ui
-description: Start the OpenSpec board (openspec-ui), a live read-only kanban of OpenSpec changes, specs and ideas, and answer project-status questions from its API. Use when the user wants to see, open or share the board or dashboard, asks "show me the board", "what's the status across my repos", "what's in progress / blocked / closest to done / ready to archive", "which changes are open", "how far along is change X", or wants to check OpenSpec progress from their phone, in a repo with an openspec/ folder.
+description: Start the OpenSpec board (openspec-ui), the live read-only board of a software factory over OpenSpec changes in every repo and git worktree, and answer status questions from its API. Use when the user wants to see, open or share the board or dashboard, asks "show me the board", "what needs me", "what are my agents waiting on", "what's ready for review", "what's the status across my repos", "what's in progress / blocked / closest to done / ready to archive", "which changes are open", "how far along is change X", or wants to check OpenSpec progress from their phone, in a repo with an openspec/ folder.
 ---
 
 # OpenSpec board
 
-`openspec-ui` serves a kanban board (Planning, Ready to apply, In progress, Complete, Archived) for every `openspec/` folder it finds, plus specs and ideas. It reads the files live and never edits specs or changes.
+`openspec-ui` serves the board of a software factory: a kanban (Planning, Ready to apply, In progress, Complete, Archived) for every `openspec/` folder it finds and for the git worktrees of those repos, a queue of the changes that wait for a person, plus specs and ideas. It reads the files live, runs no agents and never edits specs or changes.
 
 ## 1. Start it (or reuse it)
 
@@ -27,12 +27,16 @@ The first run downloads the binary and can take a while. Prints one JSON line: `
 
 Use `curl` on the `url` yourself; the user does not need to look at the board. Ids look like `repo/change-name`; URL-encode the slash (`%2F`) in paths.
 
+- `GET /api/attention` returns `{"items":[...]}`: the changes that wait for a person, most urgent first. Each has `attention` (`{kind, reason}`) and `lastActivityAt` (when its files last changed). Kinds: `unreadable` (OpenSpec cannot read it), `missing_artifacts` (tasks checked before a required artifact is written), `review` (every task checked, not archived), `ready` (planned, not started). Use this for "what needs me?" and say `reason` as it is. `review` means checked, not tested: never report such a change as verified or passing.
+- A `sourceId` like `storefront@agent-refunds` is a git worktree of `storefront`; `GET /api/sources` gives its `worktree: {of, branch}`. The same change can appear once per checkout when an agent has moved it on in a worktree: name the branch when you report it.
 - `GET /api/changes` returns `{"changes":[...]}` including archived ones. Each has `id`, `sourceId` (repo), `status`, `summary` (one line on what it is for), `taskStats` (`{"total":13,"done":9}`, or `null` before `tasks.md` exists), `schema`, `artifacts[]`, `isPlanningComplete`, `applyRequires`, `error`, `warnings`.
 - `status` (from the task checkboxes, as `openspec list` counts them): `draft` (no tasks yet), `todo` (tasks written, none checked), `in_progress`, `done` (every task checked but not archived, so ready to archive), `archived`. On the board `draft` is Planning, `todo` is Ready to apply (or Planning while an artifact in `applyRequires` is missing), `done` is Complete.
 - `artifacts[]`, in the schema's order: `{id, outputPath, status, requires, missingDeps}` with `status` `done` (written), `skipped` (not needed, e.g. `skip_specs`), `ready` (can be written next) or `blocked` (waiting on `missingDeps`). Same values as `openspec status --json`.
 - `error` is set when OpenSpec itself cannot read the change (bad `.openspec.yaml`, unknown schema); `artifacts` is then empty.
 - `GET /api/changes/{id}` adds the text: `proposal`, `design`, `tasks` (`{"raw": markdown, "stats": {...}}`), `specs[]` (`{path, content}`), and `documents[]` (`{artifactId, files[]}` for every artifact, custom schemas included).
 - `GET /api/specs` lists specs (`id`, `sourceId`, `path`); `GET /api/specs/{id}` adds `content`. `GET /api/ideas` lists `{id, sourceId, title, description, createdAt}`. `GET /api/sources` lists repos; `GET /api/info` repeats the start JSON.
+
+Example, what needs a person: `curl -s "$URL/api/attention" | jq -r '.items[] | [.id, .attention.kind, .attention.reason, .lastActivityAt] | @tsv'`.
 
 Example, closest to done across all repos:
 

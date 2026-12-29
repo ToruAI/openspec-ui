@@ -449,6 +449,13 @@ pub fn scan_worktree_changes_with(
         .collect()
 }
 
+/// A change that a worktree has taken up does not wait for someone to start it.
+pub fn started_elsewhere(change: &mut Change) {
+    if change.attention.as_ref().is_some_and(|a| a.kind == attention::AttentionKind::Ready) {
+        change.attention = None;
+    }
+}
+
 /// Changes that wait for a person, most urgent kind first, then the one that
 /// has waited longest.
 pub fn attention_queue(mut changes: Vec<Change>) -> Vec<Change> {

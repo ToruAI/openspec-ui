@@ -10,6 +10,7 @@ on:
       - frontend/**
       - demo/**
       - scripts/demo-snapshot.mjs
+      - scripts/lib/**
       - scripts/build-demo.mjs
       - .github/workflows/pages.yml
   workflow_dispatch:

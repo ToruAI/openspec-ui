@@ -1,7 +1,7 @@
 {
   "name": "openspec-web",
   "version": "0.0.0-dev",
-  "description": "OpenSpec UI: a read-only kanban dashboard for OpenSpec changes and specs. Run it with: npx openspec-web",
+  "description": "OpenSpec UI: the board for your software factory. A live, read-only board over the OpenSpec changes in every repo and git worktree your agents work in. Run it with: npx openspec-web",
   "license": "MIT",
   "bin": {
     "openspec-ui": "bin/openspec-ui.js"
@@ -24,6 +24,10 @@
   "bugs": "https://github.com/ToruAI/openspec-ui/issues",
   "keywords": [
     "openspec",
+    "software-factory",
+    "ai-agents",
+    "coding-agents",
+    "git-worktree",
     "dashboard",
     "kanban",
     "spec-driven-development",

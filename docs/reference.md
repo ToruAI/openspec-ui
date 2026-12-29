@@ -17,6 +17,8 @@ openspec-ui [OPTIONS] [PATH]...
                        Also answer to this host name (repeatable): this computer's name,
                        a reverse proxy's. localhost and IP addresses always work  [env: OPENSPEC_UI_ALLOWED_HOSTS]
       --depth <N>      Folder levels below each PATH to search for repos (default 3)
+      --no-worktrees   Show main checkouts only, without the repos' linked git worktrees
+                       [env: OPENSPEC_UI_NO_WORKTREES]
       --no-open        Do not open the browser  [env: OPENSPEC_UI_NO_OPEN]
       --json           Print one JSON line instead of the banner; never opens the browser
   -v, --verbose        Logs on stderr (-vv for debug). RUST_LOG overrides this
@@ -32,6 +34,8 @@ openspec-ui [OPTIONS] [PATH]...
 5. the current folder, searched like a `PATH`
 
 The search skips hidden folders, heavy folders such as `node_modules` and `target`, and linked git worktrees, does not follow symlinks, stops inside a repo once it finds `openspec/`, and gives up after 20,000 folders. Repos are named after their folder; clashes get the parent's name in brackets.
+
+**Worktrees.** After the project list is known, each project's repo is asked for its linked git worktrees: the board reads `<repo>/.git/worktrees/*/gitdir` and `HEAD`, without running git. A worktree that has an `openspec/` folder becomes a source named `<repo>@<branch>` (a detached one by its short commit id), up to 64 per repo. A worktree lists only the active changes it has moved on: a change whose files differ from the main checkout's copy and are newer, or a change the main checkout does not have (and has not archived). Specs, ideas and archived changes are listed once, for the main checkout. The list is refreshed every few seconds, so worktrees created or removed while the board runs follow. One known limit: a worktree on a branch that is behind main, checked out after main moved, shows its older copy of a change as a card until it is updated. `--no-worktrees` turns all of this off.
 
 **Port.** `--port` / `PORT`, then the config file's `port`, then 3000. Only the default moves to the next free port (up to 20 tries); an explicit port that is taken is an error.
 
@@ -80,6 +84,7 @@ The Settings dialog writes the source list back to this file. Without a config f
 | `OPENSPEC_UI_HOST` | server | Same as `--host` |
 | `OPENSPEC_UI_ALLOWED_HOSTS` | server | Comma-separated host names, same as repeating `--allowed-host` (`board.example.com,nas.lan:8443`) |
 | `OPENSPEC_UI_NO_OPEN` | server | `1` / `true` / `yes`: same as `--no-open` |
+| `OPENSPEC_UI_NO_WORKTREES` | server | `1` / `true` / `yes`: same as `--no-worktrees` |
 | `OPENSPEC_UI_CONFIG` | server | Config file to use when no `--config` or `PATH` is given |
 | `CORS_ALLOWED_ORIGINS` | server | Comma-separated origins allowed to call the API from a browser. Default: the server's own origin only |
 | `RUST_LOG` | server | Log filter, e.g. `debug` |
@@ -99,8 +104,9 @@ JSON over HTTP on the same port as the board. Ids are `repo/name`; encode the sl
 |---|---|
 | `GET /api/info` | The same object as `--json` |
 | `GET /api/health` | `ok` |
-| `GET /api/sources` | `{"sources":[{id, name, path, valid, planning}]}`. `planning.kind` is `local`, or a store checkout / store pointer (beta) |
-| `GET /api/changes` | `{"changes":[…]}`, archived included. Per change: `id`, `name`, `sourceId`, `status`, `title`, `summary`, `taskStats`, `schema`, `artifacts[]`, `isPlanningComplete`, `applyRequires`, `error`, `warnings` |
+| `GET /api/sources` | `{"sources":[{id, name, path, valid, planning}]}`. `planning.kind` is `local`, or a store checkout / store pointer (beta). A linked git worktree also has `worktree: {of, branch}`: the id of the source it is a checkout of, and its branch |
+| `GET /api/changes` | `{"changes":[…]}`, archived included. Per change: `id`, `name`, `sourceId`, `status`, `title`, `summary`, `taskStats`, `schema`, `artifacts[]`, `isPlanningComplete`, `applyRequires`, `error`, `warnings`, `lastActivityAt`, `attention` |
+| `GET /api/attention` | `{"items":[…]}`: the changes whose `attention` is set, in the same shape, most urgent kind first and within a kind the one whose files changed longest ago |
 | `GET /api/changes/{id}` | Adds `proposal`, `design`, `specs[]` (`{path, content}`), `tasks` (`{raw, stats}`), `documents[]` (`{artifactId, files[]}`) |
 | `GET /api/specs` | `{"specs":[{id, sourceId, path}]}` |
 | `GET /api/specs/{id}` | Adds `content`. The name after the repo must resolve to a `.md` file under `openspec/specs/` or directly in `openspec/`; anything else is 404 |
@@ -111,13 +117,15 @@ JSON over HTTP on the same port as the board. Ids are `repo/name`; encode the sl
 
 **Change `status`** follows the task checkboxes, as `openspec list` counts them: `draft` (no tasks yet), `todo` (none checked), `in_progress`, `done` (all checked, not archived), `archived`. The board shows these as Planning, Ready to apply, In progress, Complete and Archived; a `todo` change stays in Planning while an artifact listed in `applyRequires` is missing.
 
+**`attention`** says why a change waits for a person, or is `null` when it does not: `{kind, reason}`. Kinds, most urgent first: `unreadable` (OpenSpec cannot read the change), `missing_artifacts` (tasks are checked while an artifact the schema requires before apply is not written), `review` (every task is checked; the change is not archived), `ready` (planned, no task checked). `reason` is one English sentence for a person. It is derived from the files on every read; nothing is stored, and there is no way to dismiss an entry except by changing the files. `review` means checked, not tested: the board does not run or read tests. **`lastActivityAt`** is the newest modification time of a file in the change folder (RFC 3339, UTC; `null` for archived changes).
+
 **`artifacts[]`** lists the schema's artifacts in build order: `{id, outputPath, status, requires, missingDeps}`, with `status` one of `done`, `skipped`, `ready`, `blocked`, the same values `openspec status --json` reports. `error` is set when OpenSpec cannot read the change (invalid `.openspec.yaml`, unknown schema); `artifacts` is then empty.
 
 There is no authentication; see [SECURITY.md](../SECURITY.md). Instead, every request is checked:
 
 - **`Host`** must be `localhost` (or `*.localhost`), an IP address, or a name given with `--allowed-host` (this computer's own name too: a network can assign that name, so it is not trusted by default). Anything else gets a plain-text 403 that names the flag. This stops DNS rebinding: a website cannot point its own name at the board. An IP address cannot be rebound, so opening the board by IP always works.
 - **Writes** (`POST`, `PUT`, `DELETE`) with an `Origin` header must come from the board's own page: an allow-listed name, or the same host and port the request was sent to. Origins in `CORS_ALLOWED_ORIGINS` are also accepted. Requests without `Origin` (curl, scripts) are not affected.
-- **Files** are read only inside each project's `openspec/` folder: a file or symlink that resolves outside it counts as absent.
+- **Files** are read only inside each project's `openspec/` folder: a file or symlink that resolves outside it counts as absent. The one exception is finding worktrees: `gitdir` and `HEAD` under the repo's `.git/worktrees/`, read as text and never served.
 
 Behind a reverse proxy, allow the public name: `openspec-ui --allowed-host board.example.com`. A proxy on the same machine makes every client look local, so Settings are editable through it.
 

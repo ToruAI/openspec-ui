@@ -1,6 +1,6 @@
 # OpenSpec UI
 
-A local, read-only web board for OpenSpec: changes by stage, the artifact chain of each change, specs and ideas, across every repo with an `openspec/` folder. Independent community project, not affiliated with Fission-AI.
+The board for a software factory: a local, read-only web board over the OpenSpec changes in every repo and linked git worktree agents work in. It shows changes by stage, the queue of changes that wait for a person, a review of each change, specs and ideas. It runs no agents. Independent community project, not affiliated with Fission-AI.
 
 ## Tech Stack
 - **Backend**: Rust (Axum), one binary with the frontend embedded (rust-embed); file watching + Server-Sent Events for live updates
@@ -8,6 +8,7 @@ A local, read-only web board for OpenSpec: changes by stage, the artifact chain 
 - **Distribution**: GitHub Release archives (macOS, Linux musl, Windows), `npx openspec-web` launcher (`npm/`), `install.sh`, container image `ghcr.io/toruai/openspec-ui`
 
 ## Conventions
+- Reads files, runs nothing: no agents, no tests, no git commands. What the board says must be derivable from the files, and it must not claim more (checked is not verified).
 - Read-only toward OpenSpec: never write specs or changes. The only writes are idea notes under `openspec/ideas/` and the config file when one is in use.
 - Status and artifact chains must match the OpenSpec CLI; `conformance/` records its answers and `cargo test` compares against them.
 - No external database or network calls; the filesystem is the source of truth.
@@ -31,5 +32,6 @@ openspec-ui/
 npm ci && (cd frontend && npm ci && npm run build)   # backend embeds frontend/dist
 npm run dev                         # backend on demo/ at :3100, Vite dev server
 cd backend && cargo test            # includes the conformance check
+npm run e2e                         # the board in Chrome at desktop and phone width
 openspec-ui ~/code                  # installed binary: board for every repo under ~/code
 ```

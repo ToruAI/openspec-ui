@@ -6,7 +6,7 @@
     {
       "name": "openspec-ui",
       "source": "./",
-      "description": "Start the OpenSpec board from your agent and answer status questions across your repos.",
+      "description": "Start the board for your software factory from your agent and ask it what needs a person across your repos and worktrees.",
       "category": "development",
       "keywords": ["openspec", "kanban", "dashboard", "spec-driven"]
     }
