@@ -119,12 +119,18 @@ async function newPage(browser, viewport, extra = {}) {
       close() {}
     }
     window.Notification = FakeNotification;
-    // Count the copies of cards that travel between columns.
+    // Count the copies of cards that travel between columns, and time the last one.
     window.__flights = 0;
+    window.__flightMs = null;
     new MutationObserver((records) => {
       for (const r of records) {
         for (const n of r.addedNodes) {
-          if (n.nodeType === 1 && n.hasAttribute('data-card-flight')) window.__flights += 1;
+          if (n.nodeType !== 1 || !n.hasAttribute('data-card-flight')) continue;
+          window.__flights += 1;
+          n.__born = performance.now();
+        }
+        for (const n of r.removedNodes) {
+          if (n.nodeType === 1 && n.hasAttribute('data-card-flight')) window.__flightMs = performance.now() - n.__born;
         }
       }
     }).observe(document, { childList: true, subtree: true });
@@ -288,6 +294,31 @@ try {
     await shot(page, 'desktop-4-after');
   }, page);
 
+  await it('a card that leaves a scrolled column travels all the way', async () => {
+    // Make the column a little shorter than its cards and scroll it to the end. When the first
+    // card leaves, the column fits again and the browser moves the scroll position by itself:
+    // that is not the person scrolling, and the card must still travel.
+    const leaving = card(page, 'In progress', 'add-partial-refunds');
+    const measure = () =>
+      leaving.evaluate((el) => {
+        let scroller = el.parentElement;
+        while (scroller && getComputedStyle(scroller).overflowY !== 'auto') scroller = scroller.parentElement;
+        scroller.scrollTop = scroller.scrollHeight;
+        return { content: scroller.scrollHeight, visible: scroller.clientHeight, top: scroller.scrollTop };
+      });
+    const before = await measure();
+    await page.setViewportSize({ width: DESKTOP.width, height: DESKTOP.height + before.content - before.visible - 50 });
+    const scrolled = await measure();
+    assert.ok(scrolled.top > 0 && scrolled.top <= 60, `the column is scrolled by ${scrolled.top}px`);
+    await page.waitForTimeout(200);
+    check(tasksFile(workspace, 'payments-api', 'add-partial-refunds'));
+    await card(page, 'Complete', 'add-partial-refunds').waitFor();
+    await page.waitForFunction(() => window.__flightMs !== null);
+    const ms = await page.evaluate(() => window.__flightMs);
+    assert.ok(ms > 380, `the travelling copy lived ${Math.round(ms)} ms of 400`);
+    await page.setViewportSize(DESKTOP);
+  }, page);
+
   await it('the page logged no errors', async () => assert.deepEqual(page.errors, []), page);
   await page.context().close();
 
@@ -306,9 +337,9 @@ try {
 
   await it('a phone opens on what needs you, fits the screen and has rows big enough to tap', async () => {
     const tab = phone.getByRole('tab', { selected: true });
-    assert.match(await tab.innerText(), /Needs you\s*6/);
+    assert.match(await tab.innerText(), /Needs you\s*7/);
     const rows = phone.getByRole('list', { name: 'Needs you' }).getByRole('listitem');
-    assert.equal(await rows.count(), 6);
+    assert.equal(await rows.count(), 7);
     for (const box of await rows.locator('button').evaluateAll((els) => els.map((el) => el.getBoundingClientRect().height))) {
       assert.ok(box >= 44, `row is ${box}px high`);
     }

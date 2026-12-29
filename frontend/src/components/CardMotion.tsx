@@ -107,19 +107,19 @@ export class CardMotion extends Component<CardMotionProps> {
       const left = (map.get(id) ?? []).filter((a) => a !== animation);
       if (left.length > 0) map.set(id, left);
       else map.delete(id);
-      if (map === this.flying && map.size === 0) window.removeEventListener('scroll', this.stopFlights, true);
+      if (map === this.flying && map.size === 0) this.watchScrolling(false);
     };
     animation.finished.then(forget, forget);
   }
 
   /**
    * The travelling copy is pinned to the window while the real card scrolls
-   * with its column: once anything scrolls, the copy would land in the wrong
+   * with its column: once the person scrolls, the copy would land in the wrong
    * place, so the travel ends and the real card shows where it is.
    */
   private stopFlights = () => {
     for (const [id, list] of this.flying) this.cancel(this.flying, id, list);
-    window.removeEventListener('scroll', this.stopFlights, true);
+    this.watchScrolling(false);
   };
 
   /**
@@ -177,7 +177,20 @@ export class CardMotion extends Component<CardMotionProps> {
     );
     this.track(this.flying, id, hide);
     this.track(this.flying, id, travel);
-    window.addEventListener('scroll', this.stopFlights, true);
+    this.watchScrolling(true);
+  }
+
+  /**
+   * Whether the person scrolls is read from the wheel and from touch, not from `scroll` events:
+   * a column that just lost a card gets shorter than its scroll position, the browser moves it
+   * back by itself and reports that as scrolling too, which would end every travel out of a
+   * scrolled column.
+   */
+  private watchScrolling(on: boolean) {
+    for (const type of ['wheel', 'touchmove'] as const) {
+      if (on) window.addEventListener(type, this.stopFlights, { capture: true, passive: true });
+      else window.removeEventListener(type, this.stopFlights, { capture: true });
+    }
   }
 
   render() {
