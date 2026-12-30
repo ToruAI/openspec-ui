@@ -83,19 +83,27 @@ jobs:
           echo "Building $tag (publish=$publish)"
 
   launcher-tests:
-    name: Launcher tests (Node ${{ matrix.node }})
-    runs-on: ubuntu-latest
+    name: Launcher tests (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
     strategy:
+      fail-fast: false
       matrix:
-        node: [18, 22]
+        os: [ubuntu-latest, macos-latest, windows-latest]
     steps:
       - uses: actions/checkout@v5
         with:
           ref: ${{ github.event.inputs.tag || github.ref }}
       - uses: actions/setup-node@v6
         with:
-          node-version: ${{ matrix.node }}
-      - run: npm test
+          node-version: 18
+      - name: Test on Node 18
+        run: npm test
+        working-directory: npm
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+      - name: Test on Node 22
+        run: npm test
         working-directory: npm
 
   build:
@@ -217,9 +225,56 @@ jobs:
           path: dist/*
           if-no-files-found: error
 
+  # The board in a real browser, on the very Linux binary that is about to be released.
+  e2e:
+    name: Browser tests
+    needs: build
+    runs-on: ubuntu-latest
+    env:
+      E2E_TELEMETRY_DISABLED: 1
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event.inputs.tag || github.ref }}
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24 # the test framework needs 24.8 or newer
+          cache: npm
+
+      - run: npm ci
+
+      - name: Install the test browser
+        run: npx e2e-web install chromium --with-deps
+
+      - uses: actions/download-artifact@v6
+        with:
+          name: dist-linux-x86_64
+          path: dist
+
+      - name: Unpack the release binary
+        run: |
+          gunzip -c dist/openspec-ui-linux-x86_64.gz > openspec-ui-e2e
+          chmod +x openspec-ui-e2e
+
+      - name: Run the browser tests
+        env:
+          OPENSPEC_UI_BIN: openspec-ui-e2e
+        run: npm run e2e
+
+      - name: Keep the report, with videos of failed tests
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v5
+        with:
+          name: e2e-report
+          path: .e2e
+          include-hidden-files: true
+          if-no-files-found: warn
+          retention-days: 14
+
   assemble:
     name: Assemble release files
-    needs: [meta, build, launcher-tests]
+    needs: [meta, build, launcher-tests, e2e]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5

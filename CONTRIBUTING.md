@@ -19,10 +19,12 @@ npm run dev          # backend on the demo/ workspace at :3100, Vite dev server 
 cd frontend && npm run lint && npm run build && npm test -- --run
 cd backend && cargo test && cargo clippy --all-targets -- -D warnings
 sh scripts/check-version.sh
-npm run e2e          # after a UI change: the board in Chrome at desktop and phone width
+npm run e2e          # after a UI change: the board in a real browser at desktop and phone width
 ```
 
-`npm run e2e` needs the frontend and backend built, Google Chrome and git. It runs the real binary on a copy of `demo/`, plays the agents by writing files, and walks the queue, a worktree, a moving card, the review and notifications.
+`npm run e2e` runs the tests in `e2e/` with [e2e](https://e2e.com/docs). It needs Node 24.8 or newer, git, Google Chrome, the frontend and backend built, and once `npx e2e-web install chromium`. Every test gets its own copy of `demo/` and its own server, and plays the agents by writing files. A failed test leaves a video and a trace; `npx e2e report` opens them. Set `E2E_TELEMETRY_DISABLED=1` to keep the framework from sending usage counts.
+
+Pull requests run the quick checks on Linux. The browser tests, macOS and Windows run in the Release workflow before anything is published; start it by hand (with "publish" off) to run everything on a branch.
 
 `cargo test` includes the conformance check (below). If you touch `.github/workflows/`, run `actionlint`.
 

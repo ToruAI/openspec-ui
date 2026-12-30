@@ -9,10 +9,13 @@
     "build:frontend": "cd frontend && npm run build",
     "build:backend": "cd backend && cargo build --release",
     "screenshots": "node scripts/screenshots.mjs",
-    "e2e": "node scripts/e2e.mjs"
+    "e2e": "e2e run && node scripts/e2e-touch.mjs"
   },
   "devDependencies": {
+    "@e2e-dev/html-reporter": "0.0.4",
+    "@e2e-dev/web": "0.17.2",
     "concurrently": "^9.1.0",
+    "e2e": "0.26.1",
     "playwright-core": "1.49.0"
   }
 }

@@ -81,7 +81,17 @@ export function SettingsModal({ open, onOpenChange, sourceListKey }: SettingsMod
 
     try {
       setLoading(true);
-      await updateSources(updatedSources);
+      const saved = await updateSources(updatedSources);
+      setSources(saved.sources);
+      // The server leaves out a folder it cannot show instead of failing the request.
+      const added = saved.sources.some((s) => s.name === newSource.name && s.path.startsWith(newSource.path.replace(/\/+$/, '')));
+      if (!added) {
+        setSuccess(false);
+        setError(`${newSource.name} was not added: there is no folder at ${newSource.path}`);
+        setNewName(newSource.name);
+        setNewPath(newSource.path);
+        return;
+      }
       setError(null);
       setSuccess(true);
     } catch (e) {

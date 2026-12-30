@@ -6,6 +6,11 @@ The version number lives in `VERSION` and is stamped on `main` at merge — pull
 
 ## [Unreleased]
 
+### Fixed
+- An open board shows the current state again right after the server restarts, instead of waiting for the next change.
+- Settings say so when the folder of a new source does not exist. Before, the board said "saved" and dropped the source.
+- A spec you are reading is updated when its file changes.
+
 ## [0.5.0] - 2026-12-30
 
 ### Added
