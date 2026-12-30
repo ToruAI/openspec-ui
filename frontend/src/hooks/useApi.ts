@@ -108,7 +108,8 @@ export function useSpecs() {
   return { specs, loading, error, refetch };
 }
 
-export function useSpec(id: string | null) {
+/** One spec. A new `revision` (the freshly loaded list) reads the file again. */
+export function useSpec(id: string | null, revision?: unknown) {
   const [spec, setSpec] = useState<SpecDetail | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<Error | null>(null);
@@ -130,7 +131,7 @@ export function useSpec(id: string | null) {
 
   useEffect(() => {
     refetch();
-  }, [refetch]);
+  }, [refetch, revision]);
 
   return { spec, loading, error, refetch };
 }
@@ -200,9 +201,13 @@ export function useSSE(onUpdate: () => void): { connectionStatus: ConnectionStat
     if (__DEMO__) return;
 
     const eventSource = new EventSource(`${API_BASE}/events`);
+    let missedUpdates = false;
 
     eventSource.addEventListener('open', () => {
       setConnectionStatus('connected');
+      // Nothing was pushed while the connection was down: read the current state.
+      if (missedUpdates) onUpdateRef.current();
+      missedUpdates = false;
     });
 
     eventSource.addEventListener('update', () => {
@@ -211,6 +216,7 @@ export function useSSE(onUpdate: () => void): { connectionStatus: ConnectionStat
     });
 
     eventSource.onerror = () => {
+      missedUpdates = true;
       setConnectionStatus('disconnected');
       console.log('SSE connection error, will reconnect...');
       // Try reconnecting after 3 seconds

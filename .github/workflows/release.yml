@@ -83,19 +83,27 @@ jobs:
           echo "Building $tag (publish=$publish)"
 
   launcher-tests:
-    name: Launcher tests (Node ${{ matrix.node }})
-    runs-on: ubuntu-latest
+    name: Launcher tests (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
     strategy:
+      fail-fast: false
       matrix:
-        node: [18, 22]
+        os: [ubuntu-latest, windows-latest]
     steps:
       - uses: actions/checkout@v5
         with:
           ref: ${{ github.event.inputs.tag || github.ref }}
       - uses: actions/setup-node@v6
         with:
-          node-version: ${{ matrix.node }}
-      - run: npm test
+          node-version: 18
+      - name: Test on Node 18
+        run: npm test
+        working-directory: npm
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+      - name: Test on Node 22
+        run: npm test
         working-directory: npm
 
   build:
@@ -217,9 +225,15 @@ jobs:
           path: dist/*
           if-no-files-found: error
 
+  e2e:
+    name: Browser tests
+    uses: ./.github/workflows/e2e.yml
+    with:
+      ref: ${{ github.event.inputs.tag || github.ref }}
+
   assemble:
     name: Assemble release files
-    needs: [meta, build, launcher-tests]
+    needs: [meta, build, launcher-tests, e2e]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5

@@ -44,7 +44,7 @@ export function SpecsView({ selectedSourceId, specs, loading, error }: SpecsView
       : isMobile
         ? null
         : (filteredSpecs[0]?.id ?? null);
-  const { spec: specDetail, loading: detailLoading } = useSpec(selectedSpecId);
+  const { spec: specDetail, loading: detailLoading } = useSpec(selectedSpecId, specs);
 
   // Group specs by source
   const specsBySource = filteredSpecs.reduce((acc, spec) => {
@@ -143,7 +143,7 @@ export function SpecsView({ selectedSourceId, specs, loading, error }: SpecsView
   const contentArea = (
     <div className="p-4 md:p-8 overflow-hidden">
       {selectedSpecId ? (
-        detailLoading ? (
+        detailLoading && specDetail?.id !== selectedSpecId ? (
           <div className="flex flex-col items-center justify-center py-16 gap-3">
             <Loader2 className="h-8 w-8 text-primary animate-spin" />
             <div className="text-muted-foreground text-sm">Loading spec...</div>
