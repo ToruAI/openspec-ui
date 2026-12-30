@@ -6,6 +6,9 @@ The version number lives in `VERSION` and is stamped on `main` at merge — pull
 
 ## [Unreleased]
 
+### Added
+- Boards started on folders pick up new and removed projects every minute, including on read-only Docker mounts. Changes that already wait in a newly found project join the queue without a notification. Set `--rescan-interval` in seconds or use `0` to turn it off.
+
 ## [0.4.0] - 2026-12-29
 
 ### Added

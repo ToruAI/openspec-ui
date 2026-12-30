@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { AttentionKind, Change } from '../types';
-import { ATTENTION, attentionDetail } from '@/lib/board';
+import type { AttentionKind, Change, Source } from '../types';
+import { ATTENTION, attentionDetail, repoIdOf, repoSources } from '@/lib/board';
 
 const STORAGE_KEY = 'openspec-notify';
 /** More than this at once is told in one notification. */
@@ -35,6 +35,8 @@ function stored(): boolean {
 
 interface Options {
   changes: Change[];
+  /** Every repo and worktree on the board, loaded together with `changes` */
+  sources: Source[];
   /** False until a list has loaded, and while loading fails: what waits at the first good load is the baseline, not news */
   ready: boolean;
   /** Where the change lives, for the notification text */
@@ -46,14 +48,14 @@ interface Options {
  * Tells the person when a change starts to need them, while they look at
  * another tab or window. Off until switched on; permission is asked on that click.
  */
-export function useNotifications({ changes, ready, whereOf, onOpen }: Options) {
+export function useNotifications({ changes, sources, ready, whereOf, onOpen }: Options) {
   const available = notificationsAvailable();
   const [state, setState] = useState<NotifyState>(() => {
     if (!available) return 'off';
     if (Notification.permission === 'denied') return stored() ? 'blocked' : 'off';
     return stored() && Notification.permission === 'granted' ? 'on' : 'off';
   });
-  const seen = useRef<Map<string, AttentionKind | null> | null>(null);
+  const seen = useRef<{ kinds: Map<string, AttentionKind | null>; repos: Set<string> } | null>(null);
   const latest = useRef({ whereOf, onOpen });
   useEffect(() => {
     latest.current = { whereOf, onOpen };
@@ -62,11 +64,14 @@ export function useNotifications({ changes, ready, whereOf, onOpen }: Options) {
   useEffect(() => {
     if (!ready) return;
     const before = seen.current;
-    seen.current = attentionKinds(changes);
+    // A change can arrive a moment before its repo or worktree: leave it for the next look.
+    const listed = changes.filter((c) => sources.some((s) => s.id === c.sourceId));
+    seen.current = { kinds: attentionKinds(listed), repos: new Set(repoSources(sources).map((s) => s.id)) };
     if (!before || state !== 'on' || !available) return;
     // Someone looking at the board sees the queue change: a notification is for when they look elsewhere.
     if (document.hasFocus()) return;
-    const news = newlyWaiting(before, changes);
+    // What already waits in a repo that has just been found is that repo's baseline, not news.
+    const news = newlyWaiting(before.kinds, listed).filter((c) => before.repos.has(repoIdOf(sources, c.sourceId)));
     try {
       // One each while they are few; one for all when many arrive together, so none is dropped.
       if (news.length > MAX_SEPARATE) {
@@ -97,7 +102,7 @@ export function useNotifications({ changes, ready, whereOf, onOpen }: Options) {
     } catch {
       // Some browsers only allow notifications from a service worker: the queue still shows it.
     }
-  }, [changes, ready, state, available]);
+  }, [changes, sources, ready, state, available]);
 
   // Turned on or off in another tab of the board: follow it.
   useEffect(() => {

@@ -15,10 +15,11 @@ import { IS_DEMO } from '../lib/transport';
 
 interface SettingsModalProps {
   open: boolean;
+  sourceListKey?: string;
   onOpenChange: (open: boolean) => void;
 }
 
-export function SettingsModal({ open, onOpenChange }: SettingsModalProps) {
+export function SettingsModal({ open, onOpenChange, sourceListKey }: SettingsModalProps) {
   const [sources, setSources] = useState<SourceConfig[]>([]);
   const [storage, setStorage] = useState<Pick<ConfigResponse, 'mode' | 'configPath' | 'roots' | 'sourcesEditable'>>({});
   const [copied, setCopied] = useState(false);
@@ -30,12 +31,12 @@ export function SettingsModal({ open, onOpenChange }: SettingsModalProps) {
   const [newName, setNewName] = useState('');
   const [newPath, setNewPath] = useState('');
 
-  // Load config when opened
+  // Refresh an open dialog when discovery changes the list, preserving any draft.
   useEffect(() => {
     if (open) {
       loadConfig();
     }
-  }, [open]);
+  }, [open, sourceListKey]);
 
   // Clear success message after delay
   useEffect(() => {
@@ -158,7 +159,7 @@ export function SettingsModal({ open, onOpenChange }: SettingsModalProps) {
                   <>
                     Found by searching{' '}
                     <code className="font-mono text-xs break-all">{(storage.roots ?? []).join(', ')}</code>.
-                    Changes apply right away but last only until openspec-ui stops; nothing is written to disk.
+                    Editing this list pauses automatic discovery until you restart openspec-ui. Edits last only for this session.
                   </>
                 ) : storage.configPath ? (
                   <>

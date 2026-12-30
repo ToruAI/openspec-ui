@@ -8,7 +8,7 @@
 // Walks the main path at desktop and phone width on a temporary copy of demo/:
 // the queue of what needs a person, a linked git worktree that appears while the
 // server runs, a card moving between columns on a live update, the review of a
-// finished change, notifications, and the same on a phone. Agents are played by
+// finished change, notifications, a project added on the way, and the same on a phone. Agents are played by
 // this script writing files, which is all the board ever sees of them.
 //
 // Uses the installed Google Chrome (Playwright channel "chrome") and git.
@@ -179,7 +179,7 @@ git(path.join(workspace, 'storefront'), 'init', '-q', '-b', 'main');
 git(path.join(workspace, 'storefront'), 'add', '-A');
 git(path.join(workspace, 'storefront'), 'commit', '-q', '-m', 'demo');
 
-const { base, child } = await startServer();
+const { base, child } = await startServer('--rescan-interval', '1');
 const browser = await chromium.launch({ channel: 'chrome' });
 let other = null;
 try {
@@ -283,6 +283,28 @@ try {
     assert.equal(note.body, '11/11 checked, not verified · payments-api');
     await card(page, 'Complete', 'webhook-retry-backoff').waitFor();
     assert.equal(await page.evaluate(() => window.__flights), 3);
+  }, page);
+
+  await it('a project added while the board runs joins it quietly, keeps the worktrees, and leaves when removed', async () => {
+    const project = path.join(workspace, 'returns-portal');
+    const file = tasksFile(workspace, 'returns-portal', 'print-labels');
+    const tiles = page.getByRole('group', { name: 'Repos' }).getByRole('button');
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, '- [x] 1.1 Print a label\n');
+    await card(page, 'Complete', 'print-labels').waitFor();
+    assert.equal(await tiles.count(), 6);
+    await card(page, 'Complete', 'add-saved-addresses').getByText(BRANCH).waitFor();
+    // The person is looking elsewhere, but this change already waited before the board knew the project.
+    assert.equal(await page.evaluate(() => window.__notes.length), 1);
+    // What happens there from now on is watched, and is news.
+    const next = tasksFile(workspace, 'returns-portal', 'refund-status');
+    fs.mkdirSync(path.dirname(next), { recursive: true });
+    fs.writeFileSync(next, '- [x] 1.1 Show the status\n');
+    await page.waitForFunction(() => window.__notes.length === 2);
+    fs.rmSync(project, { recursive: true });
+    await page.waitForFunction(() => document.title === '(7) OpenSpec UI');
+    await page.getByText('returns-portal').first().waitFor({ state: 'detached' });
+    assert.equal(await tiles.count(), 5);
   }, page);
 
   await it('the queue folds to a rail that keeps the count, and stays folded', async () => {

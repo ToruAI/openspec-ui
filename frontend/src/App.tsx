@@ -85,7 +85,7 @@ function App() {
   useEffect(() => write(SHOW_ARCHIVED_KEY, String(showArchived)), [showArchived]);
   useEffect(() => write(SELECTED_SOURCE_KEY, selectedSourceId), [selectedSourceId]);
 
-  const { sources, refetch: refetchSources } = useSources();
+  const { sources, loading: sourcesLoading, error: sourcesError, refetch: refetchSources } = useSources();
   const serverInfo = useServerInfo();
 
   // The stored selection is shared by every board served on this origin
@@ -142,7 +142,8 @@ function App() {
 
   const notifications = useNotifications({
     changes,
-    ready: loadedOnce && !changesLoading && !changesError,
+    sources,
+    ready: loadedOnce && !changesLoading && !changesError && !sourcesLoading && !sourcesError,
     whereOf: (change: Change) => {
       const branch = branchOf(sources, change.sourceId);
       return branch ? `${repoNameOf(change.sourceId)} (${branch})` : repoNameOf(change.sourceId);
@@ -232,7 +233,11 @@ function App() {
             />
           )}
         </Suspense>
-        <SettingsModal open={settingsOpen} onOpenChange={setSettingsOpen} />
+        <SettingsModal
+          open={settingsOpen}
+          onOpenChange={setSettingsOpen}
+          sourceListKey={settingsOpen ? JSON.stringify(sources.map(({ id, path }) => [id, path])) : undefined}
+        />
         <IdeaCapture
           open={ideaCaptureOpen}
           onOpenChange={(open) => {

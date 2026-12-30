@@ -1,6 +1,8 @@
 import { describe, it, expect, vi } from 'vitest';
-import type { Change } from '../types';
+import type { Change, Source } from '../types';
 import { attentionKinds, newlyWaiting } from './useNotifications';
+
+const WEB: Source[] = [{ id: 'web', name: 'web', path: '/code/web/openspec', valid: true }];
 
 const change = (id: string, kind: 'review' | 'ready' | null, status: Change['status'] = 'done'): Change =>
   ({ id, name: id, sourceId: 'web', status, attention: kind ? { kind, reason: 'r' } : null }) as Change;
@@ -42,7 +44,7 @@ describe('useNotifications', () => {
     Object.defineProperty(window, 'Notification', { value: FakeNotification, configurable: true });
     localStorage.setItem('openspec-notify', 'true');
     const focus = vi.spyOn(document, 'hasFocus').mockReturnValue(false);
-    const options = (changes: Change[], ready: boolean) => ({ changes, ready, whereOf: () => 'web', onOpen: () => {} });
+    const options = (changes: Change[], ready: boolean) => ({ changes, sources: WEB, ready, whereOf: () => 'web', onOpen: () => {} });
 
     const hook = renderHook((props) => useNotifications(props), { initialProps: options([], false) });
     expect(hook.result.current.state).toBe('on');
@@ -62,5 +64,43 @@ describe('useNotifications', () => {
     await act(async () => hook.result.current.toggle());
     expect(hook.result.current.state).toBe('off');
     expect(localStorage.getItem('openspec-notify')).toBe('false');
+    focus.mockRestore();
+  });
+
+  it('is quiet about what already waits in a repo found while the board runs', async () => {
+    const { renderHook } = await import('@testing-library/react');
+    const { useNotifications } = await import('./useNotifications');
+    const shown: string[] = [];
+    class FakeNotification {
+      static permission = 'granted';
+      onclick: (() => void) | null = null;
+      constructor(title: string) {
+        shown.push(title);
+      }
+      close() {}
+    }
+    Object.defineProperty(window, 'Notification', { value: FakeNotification, configurable: true });
+    localStorage.setItem('openspec-notify', 'true');
+    const focus = vi.spyOn(document, 'hasFocus').mockReturnValue(false);
+    const source = (id: string, of?: string): Source => ({
+      id, name: id, path: `/code/${id}/openspec`, valid: true, ...(of ? { worktree: { of, branch: 'fix' } } : {}),
+    });
+    const at = (sourceId: string, name: string) => ({ ...change(name, 'review'), id: `${sourceId}/${name}`, sourceId });
+    const options = (changes: Change[], sources: Source[]) => ({ changes, sources, ready: true, whereOf: () => '', onOpen: () => {} });
+
+    const hook = renderHook((props) => useNotifications(props), { initialProps: options([], WEB) });
+    const api = [...WEB, source('api')];
+    hook.rerender(options([at('api', 'old')], api));
+    expect(shown).toEqual([]);
+    // From now on the repo is known: what finishes there is news.
+    hook.rerender(options([at('api', 'old'), at('api', 'new')], api));
+    expect(shown).toEqual(['new: review']);
+    // A worktree's change listed before the worktree itself is told once the worktree is known.
+    const changes = [at('api', 'old'), at('api', 'new'), at('api@fix', 'late')];
+    hook.rerender(options(changes, api));
+    expect(shown).toHaveLength(1);
+    hook.rerender(options(changes, [...api, source('api@fix', 'api')]));
+    expect(shown).toEqual(['new: review', 'late: review']);
+    focus.mockRestore();
   });
 });
