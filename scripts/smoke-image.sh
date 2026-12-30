@@ -38,7 +38,8 @@ wait_for_project() {
   echo "::error::expected project present=$1, got $sources"
   return 1
 }
-mkdir -p "$incoming/new-project/openspec/changes"
+# The container runs as another user: it must be able to read the folder whatever the umask here.
+(umask 022 && mkdir -p "$incoming/new-project/openspec/changes")
 wait_for_project yes
 rm -r "$incoming/new-project"
 wait_for_project no
