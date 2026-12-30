@@ -42,13 +42,15 @@ interface Options {
   /** Where the change lives, for the notification text */
   whereOf: (change: Change) => string;
   onOpen: (change: Change) => void;
+  /** Called once for each batch of news, whether or not notifications are on */
+  onNews?: () => void;
 }
 
 /**
  * Tells the person when a change starts to need them, while they look at
  * another tab or window. Off until switched on; permission is asked on that click.
  */
-export function useNotifications({ changes, sources, ready, whereOf, onOpen }: Options) {
+export function useNotifications({ changes, sources, ready, whereOf, onOpen, onNews }: Options) {
   const available = notificationsAvailable();
   const [state, setState] = useState<NotifyState>(() => {
     if (!available) return 'off';
@@ -56,9 +58,9 @@ export function useNotifications({ changes, sources, ready, whereOf, onOpen }: O
     return stored() && Notification.permission === 'granted' ? 'on' : 'off';
   });
   const seen = useRef<{ kinds: Map<string, AttentionKind | null>; repos: Set<string> } | null>(null);
-  const latest = useRef({ whereOf, onOpen });
+  const latest = useRef({ whereOf, onOpen, onNews });
   useEffect(() => {
-    latest.current = { whereOf, onOpen };
+    latest.current = { whereOf, onOpen, onNews };
   });
 
   useEffect(() => {
@@ -67,11 +69,14 @@ export function useNotifications({ changes, sources, ready, whereOf, onOpen }: O
     // A change can arrive a moment before its repo or worktree: leave it for the next look.
     const listed = changes.filter((c) => sources.some((s) => s.id === c.sourceId));
     seen.current = { kinds: attentionKinds(listed), repos: new Set(repoSources(sources).map((s) => s.id)) };
-    if (!before || state !== 'on' || !available) return;
+    if (!before) return;
     // Someone looking at the board sees the queue change: a notification is for when they look elsewhere.
     if (document.hasFocus()) return;
     // What already waits in a repo that has just been found is that repo's baseline, not news.
     const news = newlyWaiting(before.kinds, listed).filter((c) => before.repos.has(repoIdOf(sources, c.sourceId)));
+    if (news.length === 0) return;
+    latest.current.onNews?.();
+    if (state !== 'on' || !available) return;
     try {
       // One each while they are few; one for all when many arrive together, so none is dropped.
       if (news.length > MAX_SEPARATE) {
