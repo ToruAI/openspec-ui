@@ -19,7 +19,10 @@ npm run dev          # backend on the demo/ workspace at :3100, Vite dev server 
 cd frontend && npm run lint && npm run build && npm test -- --run
 cd backend && cargo test && cargo clippy --all-targets -- -D warnings
 sh scripts/check-version.sh
+npm run e2e          # after a UI change: the board in Chrome at desktop and phone width
 ```
+
+`npm run e2e` needs the frontend and backend built, Google Chrome and git. It runs the real binary on a copy of `demo/`, plays the agents by writing files, and walks the queue, a worktree, a moving card, the review and notifications.
 
 `cargo test` includes the conformance check (below). If you touch `.github/workflows/`, run `actionlint`.
 
@@ -43,5 +46,6 @@ The `OpenSpec conformance` workflow does the same with the newest OpenSpec relea
 
 ## Screenshots and the live demo
 
-- `npm run screenshots` regenerates `docs/images/` from the real app on a copy of `demo/` (uses your installed Chrome and `ffmpeg` for the GIF).
+- `npm run screenshots` regenerates the pictures in `docs/images/` from the real app on a copy of `demo/` (uses your installed Chrome).
+- The film at the top of the README is recorded from the real app too: `scripts/film/record.mjs` plays the agents on the demo and takes the frames, `scripts/film/render.mjs` adds the camera, captions and title cards and encodes it (needs `ffmpeg`). The notification box and the mouse pointer are drawn; everything else is the board.
 - `cd frontend && npm run snapshot:demo && npm run build:demo` rebuilds the static live demo; the Pages workflow does this on every push to `main`.

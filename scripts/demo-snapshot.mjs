@@ -4,7 +4,9 @@
 //
 //   node scripts/demo-snapshot.mjs [--backend PATH] [--workspace DIR] [--out FILE]
 //
-// Defaults: backend/target/release|debug/openspec-ui, demo/, frontend/demo-snapshot/snapshot.json
+// Defaults: backend/target/release|debug/openspec-ui, a temporary copy of demo/ made by
+// scripts/lib/demo-workspace.mjs (with two git worktrees and fixed file times; needs
+// git), frontend/demo-snapshot/snapshot.json
 //
 // Nothing here knows the shape of a response. Endpoints come from what the frontend
 // asks for (frontend/src/hooks/useApi.ts) plus a baseline; every list that holds objects
@@ -14,8 +16,10 @@
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import net from 'node:net';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { prepareDemoWorkspace } from './lib/demo-workspace.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -24,7 +28,13 @@ function arg(name, fallback) {
   return i > -1 ? process.argv[i + 1] : fallback;
 }
 
-const workspace = path.resolve(arg('workspace', path.join(root, 'demo')));
+let made = null;
+let workspace = arg('workspace') && path.resolve(arg('workspace'));
+if (!workspace) {
+  made = fs.mkdtempSync(path.join(os.tmpdir(), 'openspec-ui-demo-'));
+  workspace = path.join(made, 'fernhill');
+  prepareDemoWorkspace(root, workspace);
+}
 const out = path.resolve(arg('out', path.join(root, 'frontend/demo-snapshot/snapshot.json')));
 const backend =
   arg('backend') ??
@@ -82,7 +92,11 @@ const child = spawn(backend, ['--port', String(port), '--no-open'], {
   stdio: ['ignore', 'ignore', 'inherit'],
   env: { ...process.env, OPENSPEC_UI_HOST: '127.0.0.1' },
 });
-const stop = () => child.kill();
+const stop = () => {
+  child.kill();
+  if (made) fs.rmSync(made, { recursive: true, force: true });
+  made = null;
+};
 process.on('exit', stop);
 
 const responses = {};
@@ -128,7 +142,7 @@ try {
     }
   }
 } finally {
-  stop();
+  child.kill();
 }
 
 // Make the recording machine-independent.

@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useTheme } from '../hooks/useTheme';
-import { Menu, Settings, Sun, Moon, Lightbulb, Archive, Star, LayoutGrid, FileText } from 'lucide-react';
+import { Menu, Settings, Sun, Moon, Lightbulb, Archive, Star, LayoutGrid, FileText, Bell, BellOff, BellRing } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
@@ -23,6 +23,8 @@ interface HeaderProps {
   onShowArchivedChange?: (show: boolean) => void;
   onOpenSettings?: () => void;
   onOpenNewIdea?: () => void;
+  /** Browser notifications when a change starts to need a person; omitted where the browser has none */
+  notifications?: { state: 'off' | 'on' | 'blocked'; onToggle: () => void };
   /** Running server version, shown as a badge linking to the changelog */
   version?: string;
   changelogUrl?: string;
@@ -36,6 +38,12 @@ const VIEWS: { value: View; label: string; Icon: typeof LayoutGrid }[] = [
   { value: 'kanban', label: 'Board', Icon: LayoutGrid },
   { value: 'specs', label: 'Specs', Icon: FileText },
 ];
+
+const NOTIFY = {
+  off: { Icon: Bell, label: 'Notify me when a change needs me', menu: 'Notify me' },
+  on: { Icon: BellRing, label: 'Notifications are on. Turn off', menu: 'Notifications on' },
+  blocked: { Icon: BellOff, label: 'Notifications are blocked in this browser. Allow them for this site, then click again', menu: 'Notifications blocked: allow them for this site in the browser, then tap again' },
+} as const;
 
 const focusRing = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-background';
 
@@ -127,10 +135,12 @@ export function Header({
   onShowArchivedChange,
   onOpenSettings,
   onOpenNewIdea,
+  notifications,
   version,
   changelogUrl = DEFAULT_CHANGELOG_URL,
   network,
 }: HeaderProps) {
+  const notify = notifications ? NOTIFY[notifications.state] : null;
   const { theme, toggle } = useTheme();
   const [menuOpen, setMenuOpen] = useState(false);
   const closeThen = (fn?: () => void) => () => {
@@ -146,7 +156,7 @@ export function Header({
         <div className="flex min-w-0 items-center gap-3 md:gap-5">
           <div
             className="flex items-center gap-2 select-none"
-            title="OpenSpec UI: an independent, read-only board for OpenSpec changes"
+            title="OpenSpec UI: the board for your software factory. Independent and read-only"
           >
             <BrandMark />
             <BrandName />
@@ -227,6 +237,20 @@ export function Header({
               <span className="hidden lg:inline">Star</span>
               <span className="sr-only lg:hidden">OpenSpec UI on GitHub</span>
             </a>
+            {notifications && notify && (
+              <Button
+                variant="ghost"
+                size="icon"
+                onClick={notifications.onToggle}
+                aria-pressed={notifications.state === 'on'}
+                aria-label={notify.label}
+                title={notify.label}
+                data-notify={notifications.state}
+                className={cn('h-9 w-9 text-muted-foreground', notifications.state === 'on' && 'bg-muted text-foreground')}
+              >
+                <notify.Icon className="h-4 w-4" />
+              </Button>
+            )}
             {network && <PhoneAccess lanUrl={network.lanUrl} host={network.host} port={network.port} />}
             <Button
               variant="ghost"
@@ -264,7 +288,7 @@ export function Header({
                     <BrandName />
                   </SheetTitle>
                   <SheetDescription className="text-left text-xs">
-                    Read-only board for OpenSpec changes
+                    The board for your software factory
                   </SheetDescription>
                 </SheetHeader>
                 <nav className="flex-1 overflow-y-auto px-3 py-4 space-y-5" aria-label="Menu">
@@ -310,6 +334,15 @@ export function Header({
                     {onOpenNewIdea && (
                       <MenuItem onClick={closeThen(onOpenNewIdea)} icon={<Lightbulb className="h-4 w-4" />}>
                         New idea
+                      </MenuItem>
+                    )}
+                    {notifications && notify && (
+                      <MenuItem
+                        onClick={notifications.onToggle}
+                        icon={<notify.Icon className="h-4 w-4" />}
+                        pressed={notifications.state === 'on'}
+                      >
+                        <span className="text-left">{notify.menu}</span>
                       </MenuItem>
                     )}
                     <MenuItem onClick={closeThen(onOpenSettings)} icon={<Settings className="h-4 w-4" />}>

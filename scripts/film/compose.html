@@ -1,0 +1,168 @@
+<!doctype html>
+<meta charset="utf-8" />
+<!--
+  One frame of the film for a given second: setTime(t). The picture depends on t only.
+  The board in it is a frame recorded by record.mjs; this page adds the camera (a crop of that
+  frame), captions, the title and end cards, the phone, and two things that are drawn, not
+  recorded: the system notification (its text is what the board sent) and the mouse pointer.
+-->
+<style>
+  * { box-sizing: border-box; margin: 0; }
+  body { width: 1920px; height: 1080px; overflow: hidden; background: #f3f4f6; font-family: system-ui, sans-serif; color: #fff; }
+  #stage { position: absolute; inset: 0; overflow: hidden; }
+  #cam { position: absolute; left: 0; top: 0; width: 1440px; height: 810px; transform-origin: 0 0; }
+  #cam img { display: block; width: 1440px; height: 810px; }
+  #shade, #veil { position: absolute; inset: 0; opacity: 0; }
+  #shade { background: #0a0c11; }
+  #veil { background: #f3f4f6; }
+  .center { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; }
+  .big { font-size: 78px; font-weight: 750; letter-spacing: -1.8px; line-height: 1.22; }
+  #end .name { font-size: 54px; font-weight: 650; letter-spacing: -1px; opacity: 0.75; margin-bottom: 14px; }
+  #end code { margin-top: 44px; background: #fff; color: #0a0c11; font: 600 44px/1 monospace; padding: 22px 34px; border-radius: 16px; }
+  #cap { position: absolute; left: 0; right: 0; bottom: 62px; display: flex; justify-content: center; }
+  #cap span { background: #0f1216; font-size: 46px; font-weight: 700; letter-spacing: -0.6px; padding: 19px 38px 21px; border-radius: 20px; box-shadow: 0 20px 60px #0006; white-space: nowrap; }
+  #note { position: absolute; top: 44px; right: 44px; width: 720px; display: flex; gap: 22px; align-items: center; padding: 22px 26px; border-radius: 26px; background: #fbfbfcf2; color: #14171c; box-shadow: 0 30px 80px #0b0d1255, 0 0 0 1px #0b0d1218; }
+  #note svg { flex: none; }
+  #note .who { font-size: 20px; color: #6a7180; display: flex; justify-content: space-between; margin-bottom: 4px; }
+  #note .title { font-size: 27px; font-weight: 700; letter-spacing: -0.4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #note .body { font-size: 23px; line-height: 1.3; color: #454b57; margin-top: 4px; }
+  #note > div { min-width: 0; flex: 1; }
+  #cursor { position: absolute; left: 0; top: 0; width: 46px; height: 46px; filter: drop-shadow(0 4px 8px #0006); }
+  #ripple { position: absolute; left: 0; top: 0; width: 90px; height: 90px; margin: -45px; border-radius: 50%; border: 5px solid #2563eb; opacity: 0; }
+  #phone { position: absolute; left: 1090px; top: 96px; width: 592px; height: 1280px; border-radius: 84px; background: #0a0c11; padding: 17px; box-shadow: 0 50px 120px #0b0d1255; }
+  #phone img { display: block; width: 558px; height: 1208px; border-radius: 68px; object-fit: cover; object-position: top; background: #fff; }
+  #says { position: absolute; left: 150px; top: 0; bottom: 0; display: flex; align-items: center; color: #0f1216; font-size: 96px; font-weight: 750; letter-spacing: -2.6px; line-height: 1.08; }
+</style>
+<div id="stage"><div id="cam"><img id="app" alt="" /></div></div>
+<div id="veil"></div>
+<div id="shade"></div>
+<div id="note">
+  <svg width="76" height="76" viewBox="0 0 32 32"><rect width="32" height="32" rx="8" fill="#0a0c11" /><rect x="7" y="7" width="5" height="18" rx="1.5" fill="#fff" /><rect x="13.5" y="7" width="5" height="12" rx="1.5" fill="#fff" opacity=".75" /><rect x="20" y="7" width="5" height="7" rx="1.5" fill="#fff" opacity=".5" /></svg>
+  <div><div class="who"><span>OpenSpec UI</span><span>now</span></div><div class="title"></div><div class="body"></div></div>
+</div>
+<div id="says">Check the queue<br />from your phone.</div>
+<div id="phone"><img alt="" /></div>
+<div id="ripple"></div>
+<svg id="cursor" viewBox="0 0 24 24"><path d="M5 2.5v17l4.6-4.3 2.9 6.6 2.7-1.2-2.9-6.5H19z" fill="#0a0c11" stroke="#fff" stroke-width="1.6" stroke-linejoin="round" /></svg>
+<div id="cap"><span></span></div>
+<div id="title" class="center big"><div>Your agents write the code.</div><div>This board shows where they need you.</div></div>
+<div id="end" class="center"><div class="name">OpenSpec UI</div><div class="big">The board for your software factory</div><code>npx openspec-web</code></div>
+<script>
+  const $ = (id) => document.getElementById(id);
+  const cl = (v) => Math.max(0, Math.min(1, v));
+  const ramp = (t, a, b) => cl((t - a) / (b - a));
+  const smooth = (p) => p * p * (3 - 2 * p);
+  const out = (p) => 1 - Math.pow(1 - p, 3);
+  /** 0 → 1 between a and b, back to 0 between c and d. */
+  const window4 = (t, a, b, c, d) => Math.min(smooth(ramp(t, a, b)), 1 - smooth(ramp(t, c, d)));
+  const K = 1920 / 1440;
+  let film, dir, cam, shown;
+
+  const CAPTIONS = [
+    [3.5, 8.6, 'Cards move as agents check off tasks.'],
+    [9.7, 13.4, "Each agent's worktree gets its own card."],
+    [15.7, 18.7, 'Finished changes queue up and notify you.'],
+    [20.4, 23.85, 'Review in one screen. Checked is not tested.'],
+  ];
+
+  window.init = (data, where) => {
+    film = data;
+    dir = where;
+    const m = film.marks;
+    const mid = (b) => [b.x + b.w / 2, b.y + b.h / 2];
+    const [wx, wy] = mid(m.worktreeCard);
+    const [, qy] = mid(m.queueRow);
+    // [second, centre x, centre y, zoom] in the board's own pixels (1440 x 810)
+    cam = [
+      [0, 720, 405, 1.04], [3, 720, 405, 1], [8.8, 720, 405, 1.035],
+      [10.1, wx + 70, wy, 2], [13.4, wx + 70, wy + 5, 2.08],
+      [14.3, 720, 405, 1], [15.0, 720, 405, 1.01],
+      [16.1, 0, qy - 40, 1.7], [19.25, 0, qy - 34, 1.76],
+      [20.3, 720, 405, 1.12], [24.3, 720, 405, 1.16], [25, 720, 405, 1.03], [30, 720, 405, 1.03],
+    ];
+    const note = film.note ?? film.notes.at(-1) ?? { title: '', body: '' };
+    document.querySelector('#note .title').textContent = note.title;
+    document.querySelector('#note .body').textContent = note.body;
+    document.querySelector('#phone img').src = `${dir}/phone.png`;
+    return document.querySelector('#phone img').decode();
+  };
+
+  function camera(t) {
+    let i = 1;
+    while (i < cam.length - 1 && cam[i][0] < t) i++;
+    const a = cam[i - 1], b = cam[i], p = smooth(ramp(t, a[0], b[0]));
+    const [, x, y, z] = a.map((v, j) => v + (b[j] - v) * p);
+    // Never show past the edge of the recorded frame.
+    return [Math.max(720 / z, Math.min(1440 - 720 / z, x)), Math.max(405 / z, Math.min(810 - 405 / z, y)), z];
+  }
+  /** Where a point of the board is on the film frame. */
+  const onFilm = ([x, y, z], px, py) => [960 + (px - x) * z * K, 540 + (py - y) * z * K];
+
+  window.setTime = async (t) => {
+    const n = Math.max(0, Math.min(film.frames.length - 1, Math.round((t - film.start) * film.fps)));
+    const file = `${dir}/frames/${String(film.frames[n]).padStart(4, '0')}.jpg`;
+    if (shown !== file) {
+      $('app').src = file;
+      await $('app').decode();
+      shown = file;
+    }
+    const c = camera(t);
+
+    // Title, phone and end card sit on the board out of focus (drawn larger, so the soft edge stays outside).
+    const soft = Math.max(1 - smooth(ramp(t, 2.5, 3.05)), smooth(ramp(t, 24.75, 25.15)));
+    $('cam').style.filter = soft > 0.001 ? `blur(${soft * 9}px)` : 'none';
+    $('cam').style.transform = `translate(960px,540px) scale(${c[2] * K * (1 + soft * 0.12)}) translate(${-c[0]}px,${-c[1]}px)`;
+    $('shade').style.opacity = 0.8 * Math.max(1 - smooth(ramp(t, 2.5, 3.05)), smooth(ramp(t, 27.4, 27.8)));
+    $('veil').style.opacity = 0.62 * window4(t, 24.75, 25.15, 27.6, 28);
+
+    const lines = $('title').children;
+    [0.25, 0.95].forEach((at, i) => {
+      const p = out(ramp(t, at, at + 0.55));
+      lines[i].style.opacity = Math.min(p, 1 - smooth(ramp(t, 2.45, 2.85)));
+      lines[i].style.transform = `translateY(${(1 - p) * 26}px)`;
+    });
+
+    const cap = CAPTIONS.find(([a, b]) => t >= a - 0.05 && t <= b + 0.4);
+    const pill = $('cap').firstElementChild;
+    if (cap) {
+      const p = out(ramp(t, cap[0], cap[0] + 0.4));
+      pill.textContent = cap[2];
+      pill.style.opacity = Math.min(p, 1 - smooth(ramp(t, cap[1], cap[1] + 0.3)));
+      pill.style.transform = `translateY(${(1 - p) * 30}px)`;
+    } else pill.style.opacity = 0;
+
+    // Drawn: the notification as an operating system would show it. The text is the board's.
+    const fin = film.marks.finished + 0.55;
+    const arrive = out(ramp(t, fin, fin + 0.55));
+    $('note').style.opacity = Math.min(ramp(t, fin, fin + 0.2), 1 - smooth(ramp(t, 18.9, 19.25)));
+    $('note').style.transform = `translateX(${(1 - arrive) * 420}px)`;
+
+    // Drawn: the pointer. The click itself is real and happens at film.marks.opened.
+    const click = film.marks.opened;
+    const row = film.marks.queueRow;
+    const [tx, ty] = onFilm(c, row.x + row.w * 0.52, row.y + row.h * 0.55);
+    const go = smooth(ramp(t, click - 1.25, click - 0.3));
+    const x = 1500 + (tx - 1500) * go, y = 1010 + (ty - 1010) * go - Math.sin(Math.PI * go) * 60;
+    const press = window4(t, click - 0.12, click - 0.02, click + 0.02, click + 0.16);
+    $('cursor').style.opacity = Math.min(ramp(t, click - 1.3, click - 1.1), 1 - ramp(t, click + 0.45, click + 0.75));
+    $('cursor').style.transform = `translate(${x - 9}px,${y - 4}px) scale(${1 - 0.13 * press})`;
+    const wave = ramp(t, click, click + 0.5);
+    $('ripple').style.opacity = wave > 0 && wave < 1 ? 0.7 * (1 - wave) : 0;
+    $('ripple').style.transform = `translate(${tx}px,${ty}px) scale(${0.3 + wave})`;
+
+    const up = out(ramp(t, 24.95, 25.7));
+    const away = smooth(ramp(t, 27.2, 27.55));
+    $('phone').style.opacity = Math.min(ramp(t, 24.95, 25.15), 1 - away);
+    $('phone').style.transform = `translateY(${(1 - up) * 300 + away * 120}px)`;
+    const say = out(ramp(t, 25.35, 25.9));
+    $('says').style.opacity = Math.min(say, 1 - away);
+    $('says').style.transform = `translateX(${(1 - say) * -40}px)`;
+
+    const items = $('end').children;
+    [27.85, 27.95, 28.2].forEach((at, i) => {
+      const p = out(ramp(t, at, at + 0.45));
+      items[i].style.opacity = i === 0 ? 0.75 * p : p;
+      items[i].style.transform = `translateY(${(1 - p) * 22}px)`;
+    });
+  };
+</script>

@@ -25,12 +25,26 @@ pub struct Config {
     pub port: Option<u16>,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Source {
     pub id: String,
     pub name: String,
     pub path: PathBuf,
     pub valid: bool,
+    /// Set when this source is a linked git worktree of another source.
+    pub worktree: Option<Worktree>,
+}
+
+/// A linked git worktree: another checkout of a repo that is on the board.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Worktree {
+    /// Id of the source this is a worktree of.
+    pub of: String,
+    /// Branch checked out there, or a short commit id.
+    pub branch: String,
+    /// The main checkout's OpenSpec directory.
+    #[serde(skip)]
+    pub main_path: PathBuf,
 }
 
 impl Config {
@@ -65,6 +79,7 @@ pub fn resolve_sources(sources: &[SourceConfig], base_path: &Path) -> Vec<Source
                 name: s.name.clone(),
                 path,
                 valid,
+                worktree: None,
             }
         })
         .collect()

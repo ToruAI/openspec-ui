@@ -351,7 +351,8 @@ jobs:
           fi
           if [ -n "${NPM_TOKEN:-}" ]; then export NODE_AUTH_TOKEN="$NPM_TOKEN"; fi
           tag=latest; [ "$PRERELEASE" = true ] && tag=next
-          npm publish out/*.tgz --provenance --access public --tag "$tag"
+          # "./": npm reads a bare "out/name.tgz" as a GitHub repository (owner/repo), not as a file.
+          npm publish ./out/*.tgz --provenance --access public --tag "$tag"
 
   image:
     name: Container image

@@ -6,7 +6,7 @@
   "author": "ToruGuy",
   "repository": "https://github.com/ToruAI/openspec-ui",
   "license": "MIT",
-  "description": "A read-only dashboard for monitoring OpenSpec changes and specifications across multiple repositories.",
+  "description": "The board for your software factory: a live, read-only board over the OpenSpec changes in every repo and git worktree your agents work in.",
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",

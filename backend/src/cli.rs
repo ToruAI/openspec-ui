@@ -82,6 +82,15 @@ pub struct Args {
     #[arg(long, default_value_t = DEFAULT_DEPTH, value_name = "N")]
     pub depth: usize,
 
+    /// Do not show linked git worktrees of the repos on the board
+    #[arg(
+        long,
+        env = "OPENSPEC_UI_NO_WORKTREES",
+        action = ArgAction::SetTrue,
+        value_parser = BoolishValueParser::new()
+    )]
+    pub no_worktrees: bool,
+
     /// Seconds between project searches (0 disables them). Ignored with a config file
     #[arg(long, env = "OPENSPEC_UI_RESCAN_INTERVAL", default_value_t = 60, value_name = "SECONDS")]
     pub rescan_interval: u64,

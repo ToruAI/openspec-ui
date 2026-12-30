@@ -19,13 +19,20 @@ pub struct AppState {
 }
 
 struct AppStateInner {
+    /// Sources from the config file or the folder scan.
+    base: Vec<Source>,
+    /// `base` plus the linked git worktrees of each, when they are shown.
     sources: Vec<Source>,
+    worktrees: bool,
     config_update_tx: broadcast::Sender<()>,
 }
 
 impl AppStateInner {
-    fn replace_sources(&mut self, sources: Vec<Source>, update_tx: &broadcast::Sender<()>) {
-        self.sources = sources;
+    /// Take a new project list, look for its worktrees, then restart the file
+    /// watcher and tell the clients.
+    fn replace_sources(&mut self, base: Vec<Source>, update_tx: &broadcast::Sender<()>) {
+        self.sources = if self.worktrees { crate::worktrees::expand(base.clone()) } else { base.clone() };
+        self.base = base;
         let _ = self.config_update_tx.send(());
         let _ = update_tx.send(());
     }
@@ -40,7 +47,9 @@ impl AppState {
     ) -> Self {
         Self {
             inner: Arc::new(RwLock::new(AppStateInner {
+                base: sources.clone(),
                 sources,
+                worktrees: false,
                 config_update_tx,
             })),
             config_manager,
@@ -87,6 +96,33 @@ impl AppState {
             session.sources = configs;
             inner.replace_sources(sources, &self.update_tx);
         }
+    }
+
+    /// Show linked git worktrees of every source from now on.
+    pub async fn show_worktrees(&self) {
+        self.inner.write().await.worktrees = true;
+        self.refresh_worktrees().await;
+    }
+
+    /// Look for worktrees again. True when the list of sources changed, so
+    /// the caller can restart the file watcher and tell the clients.
+    pub async fn refresh_worktrees(&self) -> bool {
+        let (enabled, base) = {
+            let inner = self.inner.read().await;
+            (inner.worktrees, inner.base.clone())
+        };
+        if !enabled {
+            return false;
+        }
+        let expanded = crate::worktrees::expand(base.clone());
+        let mut inner = self.inner.write().await;
+        // The project list was replaced while we looked: that update already
+        // looked for worktrees itself, and ours is about the old list.
+        if inner.base != base || !inner.worktrees || inner.sources == expanded {
+            return false;
+        }
+        inner.sources = expanded;
+        true
     }
 
     pub async fn config_manager(&self) -> Arc<ConfigManager> {
@@ -312,6 +348,34 @@ mod tests {
                 fs::remove_dir_all(root.join("api")).unwrap();
             }
         }
+    }
+
+    #[tokio::test]
+    async fn a_new_project_keeps_the_worktrees_on_the_board() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().canonicalize().unwrap();
+        // Outside the searched folder: only the repo's own list leads to it.
+        let (shop, checkout) = (root.join("code/shop"), root.join("elsewhere"));
+        let admin = shop.join(".git/worktrees/fix");
+        for dir in [&admin, &shop.join("openspec/specs"), &checkout.join("openspec/specs")] {
+            fs::create_dir_all(dir).unwrap();
+        }
+        fs::write(admin.join("gitdir"), checkout.join(".git").display().to_string()).unwrap();
+        fs::write(admin.join("HEAD"), "ref: refs/heads/fix").unwrap();
+        fs::write(checkout.join(".git"), format!("gitdir: {}", admin.display())).unwrap();
+
+        let roots = vec![root.join("code")];
+        let found = discovery::discover(&roots, 3).sources;
+        let (state, _browser, _watcher) = board(ConfigManager::discovered(roots, found));
+        state.show_worktrees().await;
+        fs::create_dir_all(root.join("code/api/openspec/specs")).unwrap();
+        let (configs, sources) = state.config_manager.rescan(3).unwrap();
+        state.apply_discovery(configs, sources).await;
+
+        let ids: Vec<String> = state.get_sources().await.into_iter().map(|s| s.id).collect();
+        assert_eq!(ids, ["api", "shop", "shop@fix"]);
+        assert!(!state.refresh_worktrees().await, "the next worktree pass has nothing to undo");
+        assert!(state.config_manager.rescan(3).is_none(), "worktrees are not a changed project list");
     }
 
     #[tokio::test]

@@ -1,0 +1,35 @@
+    <noscript>
+      <h1>OpenSpec UI: the board for your software factory</h1>
+      <p>
+        In a software factory you define the problem and set up the evaluation, and coding agents solve it.
+        OpenSpec UI is the open-source board for that way of working: it shows the OpenSpec changes in every
+        repo and git worktree your agents work in, and puts first the short list of changes that need a person.
+      </p>
+      <ul>
+        <li>Needs you: one queue across all repos of changes to review, to start, or to repair.</li>
+        <li>One card per agent worktree, with its branch name; cards move as agents check off tasks.</li>
+        <li>Review in one screen: the goal, what changes in the specs, and the tasks side by side.</li>
+        <li>Browser notifications when a change starts to need you; works on a phone.</li>
+        <li>Local and read-only. It runs no agents and works next to Claude Code, Codex, Cursor and any tool that writes OpenSpec files.</li>
+      </ul>
+      <p>Run it in a repo or in a folder of repos: <code>npx openspec-web</code></p>
+      <p>
+        This page is a live demo with sample data and needs JavaScript.
+        Source, docs and releases: <a href="https://github.com/ToruAI/openspec-ui">github.com/ToruAI/openspec-ui</a> (MIT).
+      </p>
+    </noscript>
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "SoftwareApplication",
+        "name": "OpenSpec UI",
+        "alternateName": "openspec-web",
+        "description": "The board for your software factory: a local, read-only board over the OpenSpec changes in every repo and git worktree your coding agents work in, with a queue of what needs a person.",
+        "applicationCategory": "DeveloperApplication",
+        "operatingSystem": "macOS, Linux, Windows",
+        "license": "https://opensource.org/licenses/MIT",
+        "url": "https://github.com/ToruAI/openspec-ui",
+        "downloadUrl": "https://www.npmjs.com/package/openspec-web",
+        "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" }
+      }
+    </script>

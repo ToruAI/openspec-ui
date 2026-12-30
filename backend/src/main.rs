@@ -5,6 +5,7 @@ mod discovery;
 mod guard;
 mod parser;
 mod startup;
+mod worktrees;
 
 use axum::{
     extract::{ConnectInfo, Path, Request, State},
@@ -60,6 +61,9 @@ struct SourceResponse {
     /// Where this source's planning lives (local, store checkout, or a
     /// pointer to an OpenSpec store elsewhere on the machine).
     planning: Option<parser::PlanningRoot>,
+    /// Set for a linked git worktree: the source it belongs to and its branch.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    worktree: Option<config::Worktree>,
 }
 
 #[derive(Serialize)]
@@ -80,6 +84,11 @@ struct ErrorResponse {
 #[derive(Serialize)]
 struct ChangesResponse {
     changes: Vec<Change>,
+}
+
+#[derive(Serialize)]
+struct AttentionResponse {
+    items: Vec<Change>,
 }
 
 #[derive(Serialize)]
@@ -125,21 +134,46 @@ async fn get_sources(State(state): State<AppState>) -> Json<SourcesResponse> {
             planning: s
                 .valid
                 .then(|| parser::inspect_planning_root(&s.path, &parser::ScanOptions::default())),
+            worktree: s.worktree.clone(),
         })
         .collect();
     Json(SourcesResponse { sources: response })
 }
 
-async fn get_changes(State(state): State<AppState>) -> Json<ChangesResponse> {
+async fn all_changes(state: &AppState) -> Vec<Change> {
     let mut all_changes = Vec::new();
-    let sources = state.get_sources().await;
-
-    for source in sources.iter().filter(|s| s.valid) {
-        let changes = parser::scan_changes(&source.path, &source.id);
-        all_changes.extend(changes);
+    // (repo id, change name) of changes that a worktree has moved on.
+    let mut taken_up = Vec::new();
+    for source in state.get_sources().await.iter().filter(|s| s.valid) {
+        all_changes.extend(match &source.worktree {
+            // A worktree is a copy of the repo: list only what differs there.
+            Some(wt) => {
+                let changes = parser::scan_worktree_changes(&source.path, &source.id, &wt.main_path);
+                // Taken up means work: at least one task checked there.
+                let started = changes.iter().filter(|c| c.task_stats.as_ref().is_some_and(|t| t.done > 0));
+                taken_up.extend(started.map(|c| (wt.of.clone(), c.name.clone())));
+                changes
+            }
+            None => parser::scan_changes(&source.path, &source.id),
+        });
     }
+    // The main checkout's copy still says "planned, not started", but someone
+    // is working on it in a worktree: it does not wait for a start any more.
+    for change in &mut all_changes {
+        if taken_up.iter().any(|(repo, name)| *repo == change.source_id && *name == change.name) {
+            parser::started_elsewhere(change);
+        }
+    }
+    all_changes
+}
 
-    Json(ChangesResponse { changes: all_changes })
+async fn get_changes(State(state): State<AppState>) -> Json<ChangesResponse> {
+    Json(ChangesResponse { changes: all_changes(&state).await })
+}
+
+/// Changes that wait for a person, across every source, in the order to look at them.
+async fn get_attention(State(state): State<AppState>) -> Json<AttentionResponse> {
+    Json(AttentionResponse { items: parser::attention_queue(all_changes(&state).await) })
 }
 
 async fn get_change_detail(
@@ -170,7 +204,7 @@ async fn get_specs(State(state): State<AppState>) -> Json<SpecsResponse> {
     let mut all_specs = Vec::new();
     let sources = state.get_sources().await;
 
-    for source in sources.iter().filter(|s| s.valid) {
+    for source in sources.iter().filter(|s| s.valid && s.worktree.is_none()) {
         let specs = parser::scan_specs(&source.path, &source.id);
         all_specs.extend(specs);
     }
@@ -194,7 +228,7 @@ async fn get_spec_detail(
     let sources = state.get_sources().await;
     let source = sources
         .iter()
-        .find(|s| s.id == source_id && s.valid)
+        .find(|s| s.id == source_id && s.valid && s.worktree.is_none())
         .ok_or(StatusCode::NOT_FOUND)?;
 
     parser::get_spec_detail(&source.path, source_id, spec_name)
@@ -218,7 +252,7 @@ async fn get_ideas(State(state): State<AppState>) -> Json<IdeasResponse> {
     let mut all_ideas = Vec::new();
     let sources = state.get_sources().await;
 
-    for source in sources.iter().filter(|s| s.valid) {
+    for source in sources.iter().filter(|s| s.valid && s.worktree.is_none()) {
         let ideas = parser::scan_ideas(&source.path, &source.id);
         all_ideas.extend(ideas);
     }
@@ -235,7 +269,7 @@ async fn create_idea(
     let source = if let Some(source_id) = &req.source_id {
         sources
             .iter()
-            .find(|s| s.id == *source_id && s.valid)
+            .find(|s| s.id == *source_id && s.valid && s.worktree.is_none())
             .ok_or_else(|| (
                 StatusCode::BAD_REQUEST,
                 Json(ErrorResponse {
@@ -246,7 +280,7 @@ async fn create_idea(
         // Default to first valid source if none specified
         sources
             .iter()
-            .find(|s| s.valid)
+            .find(|s| s.valid && s.worktree.is_none())
             .ok_or_else(|| (
                 StatusCode::INTERNAL_SERVER_ERROR,
                 Json(ErrorResponse {
@@ -291,7 +325,7 @@ async fn delete_idea(
     let sources = state.get_sources().await;
     let source = sources
         .iter()
-        .find(|s| s.id == source_id && s.valid)
+        .find(|s| s.id == source_id && s.valid && s.worktree.is_none())
         .ok_or_else(|| (
             StatusCode::NOT_FOUND,
             Json(ErrorResponse {
@@ -328,7 +362,7 @@ async fn update_idea(
     let sources = state.get_sources().await;
     let source = sources
         .iter()
-        .find(|s| s.id == source_id && s.valid)
+        .find(|s| s.id == source_id && s.valid && s.worktree.is_none())
         .ok_or_else(|| (
             StatusCode::NOT_FOUND,
             Json(ErrorResponse {
@@ -488,6 +522,8 @@ async fn get_info(State((state, meta)): State<(AppState, Arc<Info>)>) -> Json<In
 fn info_sources(sources: &[config::Source]) -> Vec<InfoSource> {
     sources
         .iter()
+        // Worktrees come and go; the start line lists the repos themselves.
+        .filter(|s| s.worktree.is_none())
         .map(|s| InfoSource {
             name: s.name.clone(),
             path: s.path.display().to_string(),
@@ -541,6 +577,7 @@ fn build_app(state: AppState, meta: Arc<Info>, guard: Arc<Guard>, cors: CorsLaye
         .route("/api/config/sources", put(update_sources))
         .route("/api/sources", get(get_sources))
         .route("/api/changes", get(get_changes))
+        .route("/api/attention", get(get_attention))
         .route("/api/changes/{id}", get(get_change_detail))
         .route("/api/specs", get(get_specs))
         .route("/api/specs/{id}", get(get_spec_detail))
@@ -628,6 +665,25 @@ fn spawn_watcher(state: AppState, config_update_tx: broadcast::Sender<()>) {
             if config_rx.recv().await.is_ok() {
                 tracing::info!("File watcher: configuration updated, restarting watcher...");
                 should_setup = true;
+            }
+        }
+    });
+}
+
+/// Agents add and remove worktrees while the board is open. Reading a few
+/// small files in `.git/worktrees/` is cheap, so the list is simply rebuilt.
+const WORKTREE_REFRESH: Duration = Duration::from_secs(3);
+
+fn spawn_worktree_refresh(state: AppState, config_update_tx: broadcast::Sender<()>) {
+    tokio::spawn(async move {
+        let mut tick = tokio::time::interval(WORKTREE_REFRESH);
+        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        loop {
+            tick.tick().await;
+            if state.refresh_worktrees().await {
+                tracing::info!("worktrees changed: {} sources", state.get_sources().await.len());
+                let _ = config_update_tx.send(()); // watch the new folders
+                let _ = state.update_tx.send(()); // and tell the clients
             }
         }
     });
@@ -803,7 +859,7 @@ async fn run(args: Args) -> Result<(), String> {
                     discovery::MAX_DIRS
                 ));
             }
-            if found.worktrees_skipped > 0 {
+            if found.worktrees_skipped > 0 && args.no_worktrees {
                 notes.push(format!(
                     "Skipped {} linked git worktree(s); pass one as a PATH to include it.",
                     found.worktrees_skipped
@@ -823,6 +879,10 @@ async fn run(args: Args) -> Result<(), String> {
     let (update_tx, _) = broadcast::channel::<()>(16);
     let (config_update_tx, _) = broadcast::channel::<()>(16);
     let state = AppState::new(sources.clone(), config_manager.clone(), update_tx.clone(), config_update_tx.clone());
+    if !args.no_worktrees {
+        state.show_worktrees().await;
+        spawn_worktree_refresh(state.clone(), config_update_tx.clone());
+    }
     spawn_watcher(state.clone(), config_update_tx);
     state.spawn_rescan(args.depth, Duration::from_secs(args.rescan_interval));
 
@@ -923,6 +983,103 @@ mod tests {
         let config = get_config(State(state.clone()), ConnectInfo(client("127.0.0.1:50000"))).await.unwrap();
         assert!(config.0.sources_editable);
         assert_eq!(serde_json::to_value(&config.0).unwrap()["sourcesEditable"], true);
+    }
+
+    /// A main checkout and one linked worktree, in the layout git writes.
+    fn repo_with_worktree(base: &std::path::Path, branch: &str) -> (std::path::PathBuf, std::path::PathBuf) {
+        let (main, wt) = (base.join("shop"), base.join("wt").join(branch.replace('/', "-")));
+        let admin = main.join(".git/worktrees").join(branch.replace('/', "-"));
+        std::fs::create_dir_all(&admin).unwrap();
+        std::fs::create_dir_all(wt.join("openspec/specs")).unwrap();
+        std::fs::create_dir_all(main.join("openspec/specs")).unwrap();
+        std::fs::write(admin.join("gitdir"), format!("{}\n", wt.join(".git").display())).unwrap();
+        std::fs::write(admin.join("HEAD"), format!("ref: refs/heads/{branch}\n")).unwrap();
+        std::fs::write(wt.join(".git"), format!("gitdir: {}\n", admin.display())).unwrap();
+        (main, wt)
+    }
+
+    fn tasks(repo: &std::path::Path, change: &str, body: &str) {
+        let dir = repo.join("openspec/changes").join(change);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("tasks.md"), body).unwrap();
+    }
+
+    #[tokio::test]
+    async fn worktrees_show_up_as_checkouts_of_their_repo() {
+        let tmp = tempfile::tempdir().unwrap();
+        let base = tmp.path().canonicalize().unwrap();
+        let (main, wt) = repo_with_worktree(&base, "agent/wishlist");
+        tasks(&main, "add-wishlist", "- [ ] 1.1 a\n- [ ] 1.2 b\n");
+        tasks(&main, "untouched", "- [x] 1.1 a\n");
+        tasks(&wt, "untouched", "- [x] 1.1 a\n");
+        std::fs::create_dir_all(main.join("openspec/ideas")).unwrap();
+        std::fs::create_dir_all(wt.join("openspec/ideas")).unwrap();
+        std::fs::write(wt.join("openspec/specs/auth.md"), "# Auth\n").unwrap();
+        std::fs::write(main.join("openspec/specs/auth.md"), "# Auth\n").unwrap();
+
+        let state = test_state(&base);
+        let base_sources = config::resolve_sources(
+            &[SourceConfig { name: "shop".into(), path: main.join("openspec").display().to_string() }],
+            &base,
+        );
+        state.update_sources(base_sources).await;
+        assert_eq!(state.get_sources().await.len(), 1, "worktrees are off until asked for");
+        state.show_worktrees().await;
+
+        let Json(sources) = get_sources(State(state.clone())).await;
+        let json = serde_json::to_value(&sources).unwrap();
+        assert_eq!(json["sources"][1]["id"], "shop@agent-wishlist");
+        assert_eq!(json["sources"][1]["worktree"], serde_json::json!({"of": "shop", "branch": "agent/wishlist"}));
+        assert!(json["sources"][0].get("worktree").is_none());
+
+        // Nothing differs yet: the worktree adds no card.
+        let ids = |changes: &[Change]| changes.iter().map(|c| c.id.clone()).collect::<Vec<_>>();
+        tasks(&wt, "add-wishlist", "- [ ] 1.1 a\n- [ ] 1.2 b\n");
+        let Json(list) = get_changes(State(state.clone())).await;
+        assert_eq!(ids(&list.changes), vec!["shop/add-wishlist", "shop/untouched"]);
+
+        // The agent checks both tasks in its worktree.
+        tasks(&wt, "add-wishlist", "- [x] 1.1 a\n- [x] 1.2 b\n");
+        let Json(list) = get_changes(State(state.clone())).await;
+        assert_eq!(ids(&list.changes), vec!["shop/add-wishlist", "shop/untouched", "shop@agent-wishlist/add-wishlist"]);
+        let Json(queue) = get_attention(State(state.clone())).await;
+        // The main copy of add-wishlist no longer waits for a start: the worktree took it up.
+        assert_eq!(ids(&queue.items), vec!["shop/untouched", "shop@agent-wishlist/add-wishlist"]);
+        assert!(list.changes[0].attention.is_none() && list.changes[1].attention.is_some());
+        let detail = get_change_detail(State(state.clone()), Path("shop@agent-wishlist/add-wishlist".into())).await;
+        assert_eq!(detail.unwrap().0.tasks.unwrap().stats.done, 2);
+
+        // A worktree is not a place to read specs from or write ideas to.
+        let wt_spec = get_spec_detail(State(state.clone()), Path("shop@agent-wishlist/auth".into())).await;
+        assert_eq!(wt_spec.err(), Some(StatusCode::NOT_FOUND));
+        assert!(get_spec_detail(State(state.clone()), Path("shop/auth".into())).await.is_ok());
+        let idea = |source: &str| CreateIdeaRequest { title: "T".into(), description: "D".into(), source_id: Some(source.into()) };
+        let refused = create_idea(State(state.clone()), Json(idea("shop@agent-wishlist"))).await;
+        assert_eq!(refused.err().map(|(code, _)| code), Some(StatusCode::BAD_REQUEST));
+        assert!(std::fs::read_dir(wt.join("openspec/ideas")).unwrap().next().is_none());
+
+        // A worktree that only rewords the plan has not taken the change up.
+        tasks(&main, "planned", "- [ ] 1.1 a\n");
+        tasks(&wt, "planned", "- [ ] 1.1 a\n- [ ] 1.2 more\n");
+        let Json(queue) = get_attention(State(state.clone())).await;
+        assert!(ids(&queue.items).contains(&"shop/planned".to_string()));
+        std::fs::remove_dir_all(main.join("openspec/changes/planned")).unwrap();
+        std::fs::remove_dir_all(wt.join("openspec/changes/planned")).unwrap();
+
+        // Specs and ideas are listed once, for the main checkout.
+        let Json(specs) = get_specs(State(state.clone())).await;
+        assert_eq!(specs.specs.iter().map(|s| s.source_id.as_str()).collect::<Vec<_>>(), vec!["shop"]);
+        assert_eq!(info_sources(&state.get_sources().await).len(), 1);
+
+        // A second worktree appears while the server runs; a removed one goes away.
+        assert!(!state.refresh_worktrees().await);
+        repo_with_worktree(&base, "agent/refunds");
+        assert!(state.refresh_worktrees().await);
+        assert_eq!(state.get_sources().await.len(), 3);
+        std::fs::remove_dir_all(main.join(".git/worktrees/agent-wishlist")).unwrap();
+        assert!(state.refresh_worktrees().await);
+        let left: Vec<String> = state.get_sources().await.into_iter().map(|s| s.id).collect();
+        assert_eq!(left, vec!["shop", "shop@agent-refunds"]);
     }
 
     async fn raw(port: u16, request: &str) -> String {
