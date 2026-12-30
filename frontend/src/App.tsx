@@ -9,6 +9,7 @@ import { GitHubIcon } from './components/Brand';
 import { useSSE, useChanges, useSpecs, useSources, useIdeas, useServerInfo } from './hooks/useApi';
 import { useKeyboardShortcuts } from './hooks/useKeyboardShortcuts';
 import { useIsMobile } from './hooks/useMediaQuery';
+import { useChime } from './hooks/useChime';
 import { useNotifications } from './hooks/useNotifications';
 import { attentionQueue, branchOf, repoColor, repoIdOf, repoSources } from './lib/board';
 import { OPENSPEC_URL, REPO_URL } from './lib/links';
@@ -140,6 +141,7 @@ function App() {
     document.title = waiting > 0 ? `(${waiting}) OpenSpec UI` : 'OpenSpec UI';
   }, [waiting]);
 
+  const chime = useChime();
   const notifications = useNotifications({
     changes,
     sources,
@@ -152,6 +154,7 @@ function App() {
       setCurrentView('kanban');
       setSelectedChangeId(change.id);
     },
+    onNews: chime.ring,
   });
 
   const fullHeight = !isMobile;
@@ -170,7 +173,10 @@ function App() {
           sources={repos}
           selectedSourceId={effectiveSourceId}
           onSourceChange={setSelectedSourceId}
-          notifications={notifications.available ? { state: notifications.state, onToggle: notifications.toggle } : undefined}
+          alerts={{
+            notification: notifications.available ? { state: notifications.state, onToggle: notifications.toggle } : undefined,
+            sound: chime.available ? { state: chime.state, onToggle: chime.toggle, onPlay: chime.play } : undefined,
+          }}
           showArchived={showArchived}
           onShowArchivedChange={setShowArchived}
           onOpenSettings={() => setSettingsOpen(true)}

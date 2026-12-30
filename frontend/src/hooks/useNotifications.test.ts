@@ -44,7 +44,8 @@ describe('useNotifications', () => {
     Object.defineProperty(window, 'Notification', { value: FakeNotification, configurable: true });
     localStorage.setItem('openspec-notify', 'true');
     const focus = vi.spyOn(document, 'hasFocus').mockReturnValue(false);
-    const options = (changes: Change[], ready: boolean) => ({ changes, sources: WEB, ready, whereOf: () => 'web', onOpen: () => {} });
+    const onNews = vi.fn();
+    const options = (changes: Change[], ready: boolean) => ({ changes, sources: WEB, ready, whereOf: () => 'web', onOpen: () => {}, onNews });
 
     const hook = renderHook((props) => useNotifications(props), { initialProps: options([], false) });
     expect(hook.result.current.state).toBe('on');
@@ -57,6 +58,7 @@ describe('useNotifications', () => {
     hook.rerender(options(['a', 'b', 'c', 'd', 'e', 'f', 'g'].map((id) => change(id, 'review')), true));
     // d, e, f and g are new, and b now waits for a different reason: five at once, told together.
     expect(shown).toEqual(['c: review', '5 changes need you']);
+    expect(onNews).toHaveBeenCalledTimes(2);
     // Looking at the board: the queue shows it, no notification.
     focus.mockReturnValue(true);
     hook.rerender(options(['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'].map((id) => change(id, 'review')), true));
@@ -64,6 +66,12 @@ describe('useNotifications', () => {
     await act(async () => hook.result.current.toggle());
     expect(hook.result.current.state).toBe('off');
     expect(localStorage.getItem('openspec-notify')).toBe('false');
+    // Looking elsewhere with notifications off: the sound may still be on.
+    expect(onNews).toHaveBeenCalledTimes(2);
+    focus.mockReturnValue(false);
+    hook.rerender(options(['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i'].map((id) => change(id, 'review')), true));
+    expect(onNews).toHaveBeenCalledTimes(3);
+    expect(shown).toHaveLength(2);
     focus.mockRestore();
   });
 

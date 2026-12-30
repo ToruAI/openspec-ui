@@ -119,6 +119,13 @@ async function newPage(browser, viewport, extra = {}) {
       close() {}
     }
     window.Notification = FakeNotification;
+    // Chrome's own rules for sound apply; count the notes that really start.
+    window.__tones = 0;
+    const start = OscillatorNode.prototype.start;
+    OscillatorNode.prototype.start = function (...args) {
+      if (this.context.state === 'running') window.__tones += 1;
+      return start.apply(this, args);
+    };
     // Count the copies of cards that travel between columns, and time the last one.
     window.__flights = 0;
     window.__flightMs = null;
@@ -266,9 +273,14 @@ try {
   }, page);
 
   await it('notifications are asked for on a click and tell when a change finishes, not what already waited', async () => {
-    const bell = page.getByRole('button', { name: 'Notify me when a change needs me' });
-    await bell.click();
-    await page.getByRole('button', { name: 'Notifications are on. Turn off' }).waitFor();
+    await page.getByRole('button', { name: 'Tell me when a change needs me' }).click();
+    const panel = page.getByRole('dialog', { name: 'Alerts' });
+    await panel.getByRole('switch', { name: 'Notification' }).click();
+    await panel.getByRole('switch', { name: 'Notification', checked: true }).waitFor();
+    assert.ok(await panel.getByRole('switch', { name: 'Sound', checked: false }).isVisible(), 'sound is off until asked for');
+    await page.keyboard.press('Escape');
+    await panel.waitFor({ state: 'hidden' });
+    await page.getByRole('button', { name: 'Alerts are on' }).waitFor();
     assert.deepEqual(await page.evaluate(() => window.__notes), []);
     // Looking at the board: the queue shows the change, nothing is sent.
     check(tasksFile(workspace, 'mobile-app', 'biometric-login'));
@@ -305,6 +317,40 @@ try {
     await page.waitForFunction(() => document.title === '(7) OpenSpec UI');
     await page.getByText('returns-portal').first().waitFor({ state: 'detached' });
     assert.equal(await tiles.count(), 5);
+  }, page);
+
+  await it('the sound plays when switched on and with the news, and says so when the browser holds it back', async () => {
+    const tones = () => page.evaluate(() => window.__tones);
+    const panel = page.getByRole('dialog', { name: 'Alerts' });
+    const sound = panel.getByRole('switch', { name: 'Sound' });
+    const file = tasksFile(workspace, 'platform-infra', 'sound-check');
+    const finish = (n) => {
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, `${'- [x] 1.1 Ring\n'.repeat(n)}`);
+    };
+    assert.equal(await tones(), 0, 'silent so far: the sound was off');
+    await page.getByRole('button', { name: 'Alerts are on' }).click();
+    await sound.click();
+    await page.waitForFunction(() => window.__tones === 2); // one chime, two notes
+    await panel.getByRole('button', { name: 'Play the sound' }).click();
+    await page.waitForFunction(() => window.__tones === 4);
+    await shot(page, 'desktop-5-alerts');
+    await page.keyboard.press('Escape');
+    finish(1);
+    await page.waitForFunction(() => window.__tones === 6);
+    fs.rmSync(path.dirname(file), { recursive: true });
+    await page.waitForFunction(() => document.title === '(7) OpenSpec UI');
+    // After a reload Chrome plays nothing until a click: the bell says so, and a click anywhere is enough.
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await page.getByRole('button', { name: 'Alerts: the sound waits for a click on this page' }).waitFor();
+    await shot(page, 'desktop-6-sound-waits');
+    await page.getByRole('heading', { name: /Complete/ }).first().click();
+    await page.getByRole('button', { name: 'Alerts are on' }).waitFor();
+    await page.evaluate(() => { window.__away = true; });
+    finish(1);
+    await page.waitForFunction(() => window.__tones === 2);
+    fs.rmSync(path.dirname(file), { recursive: true });
+    await page.waitForFunction(() => document.title === '(7) OpenSpec UI');
   }, page);
 
   await it('the queue folds to a rail that keeps the count, and stays folded', async () => {
@@ -393,7 +439,14 @@ try {
     await phone.locator('[data-card-id]').filter({ hasText: BRANCH }).waitFor();
     await shot(phone, 'phone-3-complete');
     await phone.getByRole('button', { name: 'Open menu' }).tap();
-    await phone.getByRole('button', { name: 'Notify me' }).waitFor();
+    await phone.waitForTimeout(700); // let the menu finish sliding in
+    for (const name of ['Notification', 'Sound']) {
+      const box = await phone.getByRole('switch', { name }).boundingBox();
+      assert.ok(box.height >= 44 && box.x + box.width <= PHONE.width, `the ${name} switch can be tapped`);
+    }
+    await phone.getByRole('switch', { name: 'Sound' }).tap();
+    await phone.waitForFunction(() => window.__tones === 2);
+    await shot(phone, 'phone-4-alerts');
   }, phone);
 
   await it('the phone logged no errors', async () => assert.deepEqual(phone.errors, []), phone);
